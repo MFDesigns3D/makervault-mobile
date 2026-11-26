@@ -633,6 +633,191 @@ self.MV_TABLES = [
     ]
   },
   {
+    "name": "filament_favourites",
+    "group": "filament",
+    "label": "Favourite filament",
+    "key": [
+      "filament_id"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "filament_id",
+        "rule": "ask",
+        "ref": "filaments",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "starred_utc",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
+    "name": "tag_sets",
+    "group": "filament",
+    "label": "Tag set",
+    "key": [
+      "id"
+    ],
+    "natural": [
+      "number"
+    ],
+    "columns": [
+      {
+        "name": "id",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "number",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "orig_material",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "orig_colour",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "orig_hex",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "retired",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "created_utc",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
+    "name": "roll_tags",
+    "group": "filament",
+    "label": "Spool tag",
+    "key": [
+      "code"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "code",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "set_id",
+        "rule": "ask",
+        "ref": "tag_sets",
+        "nullable": true,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "filament_id",
+        "rule": "ask",
+        "ref": "filaments",
+        "nullable": true,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "roll_id",
+        "rule": "ask",
+        "ref": "filament_open_rolls",
+        "nullable": true,
+        "soft": true,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "kind",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "updated_utc",
+        "rule": "latest",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
     "name": "supply_drawers",
     "group": "supplies",
     "label": "Drawer",

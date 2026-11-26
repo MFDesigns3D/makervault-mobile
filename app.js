@@ -189,6 +189,7 @@
     return {
       rolls: list.reduce((a, f) => a + f.total, 0), unopened: list.reduce((a, f) => a + f.unopened, 0),
       open: list.reduce((a, f) => a + f.open.length, 0), low: list.filter(f => f.low).length, confirm: list.filter(f => f.confirm).length,
+      out: list.filter(f => f.out).length,
     };
   }
   function matches(f, words) {
@@ -200,7 +201,7 @@
     const c = counts(data.filaments);
     const tileBox = h("div", { class: "tiles" });
     const list = h("div", { class: "rows" });
-    const defs = [["all", "All rolls", c.rolls, ""], ["low", "Running low", c.low, "warn"], ["confirm", "To confirm", c.confirm, "info"], ["unopened", "Unopened", c.unopened, ""], ["open", "Open rolls", c.open, ""]];
+    const defs = [["all", "All rolls", c.rolls, ""], ["low", "Running low", c.low, "warn"], ["confirm", "To confirm", c.confirm, "info"], ["unopened", "Unopened", c.unopened, ""], ["open", "Open rolls", c.open, ""], ["out", "Out of stock", c.out, ""]];
     function drawTiles() {
       tileBox.replaceChildren(...defs.map(([key, label, value, cls]) => h("button", {
         class: "tile " + cls + (state.filTile === key ? " on" : ""), "aria-pressed": String(state.filTile === key),
@@ -212,14 +213,17 @@
       const words = state.filSearch.toLowerCase().split(/\s+/).filter(Boolean);
       const t = state.filTile;
       const shown = data.filaments.filter(f =>
-        (t === "all" || (t === "low" && f.low) || (t === "confirm" && f.confirm) || (t === "unopened" && f.unopened > 0) || (t === "open" && f.open.length > 0)) && matches(f, words));
+        (t === "all" || (t === "low" && f.low) || (t === "confirm" && f.confirm) || (t === "unopened" && f.unopened > 0) || (t === "open" && f.open.length > 0) || (t === "out" && f.out)) && matches(f, words));
       list.replaceChildren(...shown.map(f => {
         // Like the laptop: the Unopened tile counts only unopened rolls, the Open rolls tile only open ones.
         let sub = rollsText(f), amt = amountText(f);
         if (t === "unopened") { sub = f.material + " · " + f.unopened + " unopened"; amt = "×" + f.unopened; }
         if (t === "open") sub = f.material + " · " + f.open.length + " open";
+        // Stage 17 (board 2): out of stock filaments keep their info; "+ Add a roll" brings one back.
+        if (t === "out") return h("div", { class: "frow" }, swatch(f.hex), h("button", { class: "mid linkish", onclick: () => go("#/filament/" + f.id) }, h("span", { class: "n", text: star(f) + f.name }), h("span", { class: "s", text: f.material + " · no rolls" })),
+          h("button", { class: "btn small", style: "flex:0 0 auto", onclick: async () => { const nf = await change(f.id, "/unopened", { delta: 1 }); if (nf) { toast("Added a roll of " + f.name); state.filament = null; render(); await offerTags(nf, null, () => render()); } } }, "+ Add a roll"));
         return h("button", { class: "frow" + (f.low ? " low" : ""), onclick: () => go("#/filament/" + f.id) }, swatch(f.hex),
-          h("span", { class: "mid" }, h("span", { class: "n", text: f.name }), h("span", { class: "s", text: sub })), h("span", { class: "amt", text: amt }));
+          h("span", { class: "mid" }, h("span", { class: "n", text: star(f) + f.name }), h("span", { class: "s", text: sub })), h("span", { class: "amt", text: amt }));
       }));
       if (!shown.length) list.replaceChildren(h("div", { class: "muted", style: "padding: 20px 0", text: data.filaments.length ? "Nothing matches. Clear the search, or tap the highlighted tile again." : "No filament yet. Tap Add, or import your list on the laptop." }));
     }
@@ -268,14 +272,16 @@
   }
   function rollControls(f, roll, i, redraw) {
     const p = roll.percent;
+    const tagText = [...new Set((f.tags || []).filter(t => t.roll === roll.id).map(t => t.set ? "set #" + t.set.number : t.kind === "rfid" ? "RFID tag" : "NFC tag"))].join(" · ");
     const bar = h("span", { class: "bar" + (p !== null && p <= 10 ? " low" : "") }, h("b"));
     bar.firstChild.style.width = (p || 0) + "%";
     return h("div", { class: "roll" },
       h("div", { class: "barline" }, bar, h("span", { class: "pct", text: p === null ? "?" : p + "%" })),
+      tagText ? h("div", { class: "muted small", style: "margin:-2px 0 6px", text: "Tags: " + tagText }) : null,
       h("div", { class: "btns" },
-        h("button", { class: "btn", disabled: p === null || p === 0, "aria-label": "Roll " + (i + 1) + ": 10% less", onclick: () => change(f.id, "/roll/" + roll.id, { delta: -10 }, redraw) }, "−10%"),
-        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": type the percent left", onclick: () => percentSheet("How much is left on this roll?", p, v => change(f.id, "/roll/" + roll.id, { percent: v }, redraw)) }, "Type %"),
-        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": used up", onclick: () => { if (confirm("This roll is used up? It will be removed from the list.")) change(f.id, "/roll/" + roll.id + "/used-up", {}, redraw); } }, "Used up")));
+        h("button", { class: "btn", disabled: p === null || p === 0, "aria-label": "Roll " + (i + 1) + ": 10% less", onclick: () => change(f.id, "/roll/" + roll.id, { delta: -10 }, nf => { redraw(nf); const now = nf.open.find(r => r.id === roll.id); if (now && now.percent === 0) emptyFlow(nf, now, r => { if (r) redraw(r.filament); }); }) }, "−10%"),
+        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": type the percent left", onclick: () => percentSheet("How much is left on this roll?", p, v => change(f.id, "/roll/" + roll.id, { percent: v }, nf => { redraw(nf); if (v === 0) emptyFlow(nf, nf.open.find(r => r.id === roll.id) || roll, r => { if (r) redraw(r.filament); }); })) }, "Type %"),
+        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": used up", onclick: () => emptyFlow(f, roll, r => { if (r) redraw(r.filament); }) }, "Used up")));
   }
   async function filamentDetail(id) {
     const data = await api("/api/filament/" + id);
@@ -289,15 +295,24 @@
       const notes = h("textarea", { class: "text", maxlength: "2000", "aria-label": "Notes" });
       notes.value = f.notes;
       notes.addEventListener("change", () => change(f.id, "/notes", { notes: notes.value }, x => { f = x; toast("Notes saved"); }));
+      const tagRows = (f.tags || []).map(t => h("div", { class: "lrow" }, t.set ? h("span", { class: "setbadge", text: String(t.set.number) }) : icon("tag", "#8CC4FF"),
+        h("span", { class: "mid" }, h("span", { class: "n", text: t.set ? "Set #" + t.set.number + " · " + t.code.replace(/^NFC:/, "") : (t.kind === "rfid" ? "RFID tag " : "NFC tag ") + t.code.replace(/^NFC:/, "") }),
+          h("span", { class: "s", text: t.roll ? "On open roll " + (f.open.findIndex(r => r.id === t.roll) + 1) : "On an unopened roll" })),
+        h("button", { class: "btn small", style: "flex:0 0 auto", onclick: () => go("#/learn/" + encodeURIComponent(t.code) + "/move") }, "Re-teach")));
       body.replaceChildren(
         h("div", { class: "spool" }, ring),
+        h("div", { class: "btns", style: "margin:-6px 0 12px" },
+          h("button", { class: "btn ghost", onclick: () => colourSheet({ material: f.material, brand: f.brand, colour: f.colour, hex: f.hex }, async c => { try { const r = await api("/api/filament/" + f.id + "/colour", { colour: c.name, hex: c.hex }); replaceFilament(r.filament); draw(r.filament); toast("Colour saved"); } catch (e) { toast(e.message, true); } }) }, "Change colour"),
+          h("button", { class: "btn ghost", "aria-pressed": String(!!f.favourite), onclick: async () => { try { const r = await api("/api/filament/" + f.id + "/favourite", { on: !f.favourite }); replaceFilament(r.filament); draw(r.filament); toast(r.filament.favourite ? "Favourite: shows first when loading a printer or logging" : "Not a favourite any more"); } catch (e) { toast(e.message, true); } } }, f.favourite ? "★ Favourite" : "☆ Make favourite")),
         h("div", { class: "box stepper" }, h("span", { class: "l", text: "Unopened" }),
           h("button", { class: "sq", "aria-label": "One less unopened roll", disabled: f.unopened === 0, onclick: () => change(f.id, "/unopened", { delta: -1 }, draw) }, "−"),
           h("span", { class: "num", text: String(f.unopened) }),
           h("button", { class: "sq", "aria-label": "One more unopened roll", onclick: () => change(f.id, "/unopened", { delta: 1 }, draw) }, "+")),
         h("div", { class: "box" }, h("h2", { text: f.open.length ? "Open rolls" : "No open rolls" }),
           f.open.map((r, i) => rollControls(f, r, i, draw)),
-          h("button", { class: "btn primary wide", onclick: () => change(f.id, "/open-new", {}, x => { draw(x); toast(f.unopened > 0 ? "Opened a new roll" : "Added an open roll"); }) }, f.unopened > 0 ? "Open a new roll" : "Add an open roll")),
+          h("button", { class: "btn primary wide", onclick: () => change(f.id, "/open-new", {}, x => { draw(x); toast(f.unopened > 0 ? "Opened a new roll" : "Added an open roll"); const nr = x.open[x.open.length - 1]; if (nr && !(x.tags || []).some(t => t.roll === nr.id)) offerTags(x, nr.id, async () => draw((await api("/api/filament/" + f.id)).filament)); }) }, f.unopened > 0 ? "Open a new roll" : "Add an open roll")),
+        h("div", { class: "box" }, h("h2", { text: "Spool tags" }), tagRows.length ? h("div", null, tagRows) : h("div", { class: "muted small", text: "No tags on these rolls yet." }),
+          f.open.length || f.unopened ? h("button", { class: "btn wide", style: "margin-top:8px", onclick: () => rollPick(f, rid => offerTags(f, rid, async () => draw((await api("/api/filament/" + f.id)).filament))) }, "Tag a roll…") : null),
         h("label", { class: "field" }, h("span", { text: "Notes" }), notes),
         h("div", { class: "btns" },
           h("button", { class: "btn ghost", onclick: () => go("#/filament/" + f.id + "/label") }, "QR label"),
@@ -369,11 +384,15 @@
     const material = h("input", { class: "text", list: "mv-materials", autocomplete: "off", "aria-label": "Material", placeholder: "PLA, PETG…" });
     const brand = h("input", { class: "text", list: "mv-brands", autocomplete: "off", "aria-label": "Brand", placeholder: "Brand" });
     const colour = h("input", { class: "text", list: "mv-colours", autocomplete: "off", "aria-label": "Colour", placeholder: "Colour name" });
+    // Stage 17 note 1 (board 1): the swatch is a button that opens the colour picker; typing a name guesses its colour
+    // (Bambu's own colours included, so Rosewood isn't grey any more).
+    let pickedHex = null;
     const preview = swatch("#8A8F96");
-    colour.addEventListener("input", () => {
-      const known = ch.colours.find(c => c.name.toLowerCase() === colour.value.trim().toLowerCase());
-      preview.style.background = hex(known ? known.hex : "#8A8F96");
-    });
+    const guessNow = () => { const known = ch.colours.find(c => c.name.toLowerCase() === colour.value.trim().toLowerCase()); return known && !/bambu/i.test(brand.value) ? known.hex : window.MVStore.colourFor(colour.value.trim(), material.value.trim(), brand.value.trim()); };
+    const showSwatch = () => { preview.style.background = hex(pickedHex || guessNow()); };
+    colour.addEventListener("input", () => { pickedHex = null; showSwatch(); });
+    material.addEventListener("input", showSwatch); brand.addEventListener("input", showSwatch);
+    const pickColour = h("button", { class: "btn small", style: "flex:0 0 auto", "aria-label": "Pick the colour", onclick: () => colourSheet({ material: material.value.trim(), brand: brand.value.trim(), colour: colour.value.trim(), hex: pickedHex || guessNow(), onMaterial: m => { material.value = m; } }, c => { colour.value = c.name; pickedHex = c.hex; showSwatch(); }) }, "Pick");
     let count = 1;
     const num = h("span", { class: "num", text: "1" });
     const step = d => { count = Math.max(0, Math.min(9999, count + d)); num.textContent = String(count); };
@@ -386,7 +405,7 @@
     drawSeg();
     const save = h("button", { class: "btn primary wide" }, "Save filament");
     save.addEventListener("click", async () => {
-      const body = { material: material.value.trim(), brand: brand.value.trim(), colour: colour.value.trim(), diameter, unopened: count, openPercent: isOpen.checked ? openPercent : null, barcode: barcode || null };
+      const body = { material: material.value.trim(), brand: brand.value.trim(), colour: colour.value.trim(), hex: pickedHex, diameter, unopened: count, openPercent: isOpen.checked ? openPercent : null, barcode: barcode || null };
       if (!body.material || !body.colour) { toast("Material and colour are needed.", true); return; }
       if (!count && !isOpen.checked) { toast("Add at least one roll.", true); return; }
       save.disabled = true;
@@ -395,6 +414,8 @@
         state.filament = null; state.choices = null;
         toast("Saved " + r.filament.name);
         history.replaceState(null, "", "#/filament/" + r.filament.id); render();
+        // Notes 7 + 13: tag the new roll (a Bambu roll's two tags as a set; other brands: RFID set or NFC tag).
+        if ("NDEFReader" in window || !/bambu/i.test(r.filament.brand)) offerTags(r.filament, r.filament.open.length ? r.filament.open[0].id : null, () => render());
       } catch (e) {
         save.disabled = false;
         if (e.status === 409 && e.data && e.data.existing) {
@@ -414,13 +435,268 @@
       h("main", null, list("mv-materials", ch.materials), list("mv-brands", ch.brands), list("mv-colours", ch.colours.map(c => c.name)),
         h("label", { class: "field" }, h("span", { text: "Material" }), material),
         h("label", { class: "field" }, h("span", { text: "Brand" }), brand),
-        h("label", { class: "field" }, h("span", { text: "Colour" }), h("div", { style: "display:flex;gap:10px;align-items:center" }, colour, preview)),
+        h("label", { class: "field" }, h("span", { text: "Colour" }), h("div", { style: "display:flex;gap:10px;align-items:center" }, colour, preview, pickColour)),
         h("div", { class: "muted small", style: "margin:-4px 0 6px", text: "Diameter" }), seg,
         h("div", { class: "box stepper" }, h("span", { class: "l", text: "Unopened rolls" }), h("button", { class: "sq", "aria-label": "One less", onclick: () => step(-1) }, "−"), num, h("button", { class: "sq", "aria-label": "One more", onclick: () => step(1) }, "+")),
         h("label", { class: "check" }, isOpen, "Also one roll that's already open"), pctButton,
         h("div", { style: "height:12px" }), save), tabs("filament"));
     material.focus();
   }
+
+  // ------------------------------------------------------------------ Stage 17: colours, empty rolls, spool tags, moves
+  const S17 = () => window.MVStore;
+  function sheet(title, ...kids) {
+    const back = h("div", { class: "sheet-back", onclick: e => { if (e.target === back) close(); } }, h("div", { class: "sheet", role: "dialog", "aria-label": title }, h("h3", { text: title }), ...kids));
+    const close = () => { back.remove(); if (back.onclose) back.onclose(); };
+    back.close = close;
+    document.body.append(back);
+    return back;
+  }
+  // Note 1 (board 1): pick a colour. Bambu's official colours for the material, the code on the spool label, everyday
+  // swatches for other brands, and any colour at all. onPick({ name, hex }).
+  function colourSheet(opts, onPick) {
+    let picked = { name: opts.colour || "", hex: opts.hex || null };
+    const BAMBU = window.MVBambuColours || [];
+    const forMat = S17().bambuFor(opts.material || "");
+    const bambuBrand = /bambu/i.test(opts.brand || "");
+    const grid = h("div", { class: "cgrid" });
+    const useBtn = h("button", { class: "btn primary" }, "Use this colour");
+    const preview = swatch(picked.hex || "#8A8F96", "big");
+    const nameBox = h("input", { class: "text", value: picked.name, maxlength: "80", "aria-label": "Colour name", placeholder: "Colour name" });
+    const setPick = (name, hex) => {
+      picked = { name: name || nameBox.value.trim(), hex };
+      if (name) nameBox.value = name;
+      preview.style.background = hex;
+      useBtn.textContent = "Use " + (picked.name || "this colour");
+      drawGrid();
+    };
+    const search = h("input", { class: "text", placeholder: forMat.length ? "Search all Bambu colours…" : "Search Bambu colours: rosewood, jade…", "aria-label": "Search Bambu colours" });
+    function drawGrid() {
+      const w = search.value.trim().toLowerCase();
+      const list = w ? BAMBU.filter(b => (b[2] + " " + b[0] + " " + b[1]).toLowerCase().includes(w)).slice(0, 24) : (forMat.length ? forMat : []).slice(0, 24);
+      grid.replaceChildren(...list.map(b => {
+        const on = picked.hex && picked.hex.toUpperCase() === b[3] && picked.name.toLowerCase() === b[2].toLowerCase();
+        return h("button", { class: "cchip" + (on ? " on" : ""), "aria-label": b[2] + ", " + b[0] + ", code " + b[1], onclick: () => setPick(b[2], b[3]) }, swatch(b[3]), h("span", { text: b[2] }), w ? h("span", { class: "muted small", text: b[0] }) : null);
+      }));
+      if (!list.length) grid.replaceChildren(h("div", { class: "muted small", text: w ? "No Bambu colour matches." : "Bambu doesn't sell " + (opts.material || "this material") + ". Search above, or pick a swatch below." }));
+    }
+    search.addEventListener("input", drawGrid);
+    const code = h("input", { class: "text", inputmode: "numeric", maxlength: "6", placeholder: "e.g. 13204", "aria-label": "Code on the spool label" });
+    code.addEventListener("input", () => { const b = S17().bambuByCode(code.value); if (b) { setPick(b[2], b[3]); if (opts.onMaterial && !opts.material) opts.onMaterial(b[0]); toast(b[2] + " · " + b[0]); } });
+    nameBox.addEventListener("input", () => { picked.name = nameBox.value.trim(); if (!picked.hexTouched) { const g = S17().colourFor(picked.name, opts.material, opts.brand); preview.style.background = g; picked.hex = g; } useBtn.textContent = "Use " + (picked.name || "this colour"); });
+    const palette = h("div", { class: "palette" }, BASIC.map(([n, x]) => h("button", { class: "psw", "aria-label": n, title: n, style: "background:" + x, onclick: () => { picked.hexTouched = true; setPick(nameBox.value.trim() || n, x); } })));
+    const any = h("input", { type: "color", value: picked.hex || "#8A8F96", "aria-label": "Any colour", class: "anycolour" });
+    any.addEventListener("input", () => { picked.hexTouched = true; setPick(nameBox.value.trim(), any.value.toUpperCase()); });
+    const back = sheet("Pick the colour",
+      h("div", { style: "display:flex;gap:10px;align-items:center;margin-bottom:10px" }, preview, nameBox),
+      h("label", { class: "field" }, h("span", { text: "Code on the spool label (optional)" }), code),
+      h("div", { class: "muted small", style: "margin:4px 0 6px", text: forMat.length && !bambuBrand ? "BAMBU LAB · " + opts.material.toUpperCase() + " (to match a Bambu colour)" : forMat.length ? "BAMBU LAB OFFICIAL COLOURS · " + opts.material.toUpperCase() : "BAMBU LAB OFFICIAL COLOURS" }),
+      search, grid,
+      h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Other brand? Pick any colour" }), palette,
+      h("label", { class: "check", style: "margin-top:10px" }, any, "More colours…"),
+      h("div", { class: "btns", style: "margin-top:12px" }, h("button", { class: "btn ghost", onclick: () => back.close() }, "Cancel"), useBtn));
+    useBtn.addEventListener("click", () => {
+      const name = nameBox.value.trim();
+      if (!name) { toast("Give the colour a name.", true); return; }
+      back.close();
+      onPick({ name, hex: picked.hex || S17().colourFor(name, opts.material, opts.brand) });
+    });
+    drawGrid();
+    if (picked.hex) setPick(picked.name, picked.hex);
+  }
+  const BASIC = [["White", "#FFFFFF"], ["Light grey", "#C8C8C8"], ["Grey", "#8E9089"], ["Dark grey", "#545454"], ["Black", "#000000"], ["Red", "#C12E1F"], ["Orange", "#FF6A13"], ["Yellow", "#F4EE2A"], ["Green", "#00AE42"], ["Dark green", "#1E5E32"],
+    ["Light blue", "#8CC8F2"], ["Blue", "#0A2989"], ["Cyan", "#0086D6"], ["Pink", "#F55A74"], ["Purple", "#5E43B7"], ["Brown", "#9D432C"], ["Beige", "#F7E6DE"], ["Gold", "#E4BD68"], ["Silver", "#A6A9AA"], ["Mint", "#A5DAB7"]];
+
+  // Note 12 (board 3): "Is this roll empty?", then (only if it had a tag set) "Keep tag set #12?". done(result|null).
+  function emptyFlow(f, roll, done) {
+    const sets = [...new Set((f.tags || []).filter(t => t.roll === roll.id && t.set).map(t => t.set.number))];
+    const last = f.unopened === 0 && f.open.length === 1;
+    const step1 = sheet("Is this roll empty?",
+      h("div", { class: "muted", style: "margin-bottom:10px", text: f.name + " " + f.material + " is at " + (roll.percent === null ? "?" : roll.percent + "%") + ". If it's empty it comes off your list. The filament's info is kept so you can add a new roll in one tap." }),
+      last ? h("div", { class: "note warn", text: "That was your last roll: it moves to Out of stock." }) : null,
+      h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: () => { step1.close(); if (done) done(null); } }, "Not yet"),
+        h("button", { class: "btn primary", onclick: () => { step1.close(); if (sets.length) step2(); else finish(true); } }, "Yes, it's empty")));
+    function step2() {
+      const n = sets.join(", #");
+      const s2 = sheet("Keep tag set #" + n + "?",
+        h("div", { class: "muted", style: "margin-bottom:12px", text: "Kept sets wait as “free” until you put them on a new roll." }),
+        h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: () => { s2.close(); finish(false); } }, "Throw them out"), h("button", { class: "btn primary", onclick: () => { s2.close(); finish(true); } }, "Keep set #" + n)));
+    }
+    async function finish(keep) {
+      try {
+        const r = await api("/api/filament/" + f.id + "/roll/" + roll.id + "/empty", { keepTags: keep });
+        replaceFilament(r.filament); state.filament = null;
+        toast(r.outOfStock ? f.name + " moved to Out of stock" : "Roll taken off the list" + (r.keptSets.length ? " · set #" + r.keptSets.join(", #") + " kept" : r.retiredSets.length ? " · set #" + r.retiredSets.join(", #") + " thrown out" : ""));
+        if (done) done(r);
+      } catch (e) { toast(e.message, true); if (done) done(null); }
+    }
+  }
+  // Rolls a logged print emptied, one at a time.
+  async function emptiesAfterLog(empties) {
+    for (const e of empties || []) {
+      const { filament: f } = await api("/api/filament/" + e.filament);
+      const roll = f.open.find(r => r.id === e.roll);
+      if (!roll) continue;
+      await new Promise(res => emptyFlow(f, roll, res));
+    }
+  }
+
+  // Reading spool tags (Web NFC, Android Chrome). onTag(code) for each tag; returns stop().
+  function listenTags(onTag, onState) {
+    if (!("NDEFReader" in window)) { if (onState) onState("unsupported"); return () => { }; }
+    const abort = new AbortController();
+    (async () => {
+      try {
+        const r = new window.NDEFReader();
+        await r.scan({ signal: abort.signal });
+        if (onState) onState("ready");
+        r.onreadingerror = () => toast("That tag couldn't be read. Try again.", true);
+        r.onreading = ev => {
+          let code = null;
+          for (const rec of ev.message.records) { try { if (rec.recordType === "url" || rec.recordType === "text" || rec.recordType === "absolute-url") code = code || tagCodeFrom(new TextDecoder().decode(rec.data)); } catch (e) { } }
+          if (!code && ev.serialNumber) code = ev.serialNumber.replace(/:/g, "").toLowerCase();
+          if (!code) return;
+          if (navigator.vibrate) navigator.vibrate(40);
+          onTag(/^f-([0-9a-f-]{36})$/i.test(code) ? "MVF1:" + code.slice(2) : "NFC:" + code.toLowerCase());
+        };
+      } catch (e) { if (onState) onState("error", e); toast(e.name === "NotAllowedError" ? "Allow NFC for MakerVault Mobile, and turn NFC on in the phone's settings." : "NFC couldn't start: " + (e.message || e), true); }
+    })();
+    return () => abort.abort();
+  }
+  // Note 7 (board 5): a Bambu roll's two tags become numbered set #N. first = a tag already read (or null).
+  async function tapTwoSheet(f, rollId, first, done) {
+    const tags = await api("/api/tags");
+    const codes = first ? [first] : [];
+    const num = h("input", { class: "text setnum", inputmode: "numeric", value: String(tags.next), "aria-label": "Set number to write on both tags" });
+    const card = i => { const got = codes[i]; return h("div", { class: "tagcard" + (got ? " got" : i === codes.length ? " wait" : "") }, h("div", { class: "small", text: "TAG " + (i + 1) + (i ? " · other side" : " · one side") }), h("div", { style: "font-weight:600", text: got ? "Read ✓" : i === codes.length ? "Waiting…" : "—" }), h("div", { class: "muted small", text: got ? got.replace(/^NFC:/, "") : i ? "flip the spool" : "hold the phone to it" })); };
+    const cards = h("div", { style: "display:flex;gap:10px;margin-bottom:12px" });
+    const words = h("div", { class: "nfcwords", text: "" });
+    const save = h("button", { class: "btn primary" }, "Save");
+    const draw = () => { cards.replaceChildren(card(0), card(1)); words.textContent = codes.length >= 2 ? "Both tags read." : codes.length ? "Now tap the 2nd tag on the other side of the spool." : "Tap one of the spool's tags."; save.disabled = !codes.length; };
+    const stop = listenTags(async code => {
+      if (codes.includes(code) || codes.length >= 2) return;
+      const look = await api("/api/lookup?code=" + encodeURIComponent(code));
+      if (look.set || look.freeSet) { toast("That tag is already in set #" + (look.set || look.freeSet).number + ".", true); return; }
+      codes.push(code); draw();
+    }, st => { if (st === "unsupported") words.textContent = "This browser can't read tags (Android + Chrome can). You can still give the set a number on the laptop."; });
+    const back = sheet((f.brand ? f.brand + " " : "") + f.colour + " · spool tags", cards, words,
+      h("div", { class: "box", style: "padding:10px 12px;margin-top:10px" }, h("div", { style: "display:flex;align-items:center;gap:10px" }, h("label", { style: "flex:1", text: "Set number to write on both tags" }), arrows(num, 1, 99999)),
+        h("div", { class: "muted small", style: "margin-top:6px", text: "Next free number. The set remembers: " + f.material + " · " + f.colour + "." })),
+      h("div", { class: "btns", style: "margin-top:12px" }, h("button", { class: "btn ghost", onclick: () => back.close() }, "Skip"), save));
+    back.onclose = stop;
+    save.addEventListener("click", async () => {
+      try {
+        const r = await api("/api/tag-set", { codes, number: parseInt(num.value, 10), filamentId: f.id, rollId: rollId || null });
+        back.close(); replaceFilament(r.filament); toast("Set #" + r.set.number + " saved · write " + r.set.number + " on both tags"); if (done) done(r.filament);
+      } catch (e) { toast(e.message, true); }
+    });
+    draw();
+  }
+  // Notes 7 + 13 (board 4): tag a new roll. Bambu filament → its two tags as a set; other brands → "RFID set or NFC tag?".
+  async function offerTags(f, rollId, done) {
+    if (/bambu/i.test(f.brand)) { await tapTwoSheet(f, rollId, null, done); return; }
+    const tags = await api("/api/tags?filament=" + f.id);
+    let mode = "rfid";
+    const body = h("div");
+    const seg = h("div", { class: "seg" });
+    const close = () => back.close();
+    let stop = () => { };
+    const drawSeg = () => seg.replaceChildren(h("button", { class: mode === "rfid" ? "on" : "", onclick: () => { mode = "rfid"; drawSeg(); draw(); } }, "RFID set"), h("button", { class: mode === "nfc" ? "on" : "", onclick: () => { mode = "nfc"; drawSeg(); draw(); } }, "NFC tag"));
+    async function putSet(set) {
+      if (set.warning && !confirm(set.warning + " Use it anyway?")) return;
+      try { await api("/api/tag-set/" + set.id + "/put", { filamentId: f.id, rollId: rollId || null }); close(); toast("Set #" + set.number + " is on this roll"); state.filament = null; if (done) done(); } catch (e) { toast(e.message, true); }
+    }
+    function draw() {
+      stop();
+      const words = h("div", { class: "muted small", style: "margin:8px 0", text: "NDEFReader" in window ? "Tap one of the tags now…" : "This browser can't read tags. Pick the number you wrote on them." });
+      if (mode === "rfid") {
+        const free = tags.sets.filter(x => x.free);
+        body.replaceChildren(words, h("div", { class: "muted small", text: "Or pick the number you wrote on them · free sets" }),
+          free.length ? h("div", { class: "rows" }, free.map(x => h("button", { class: "lrow", onclick: () => putSet(x) }, h("span", { class: "setbadge", text: String(x.number) }), swatch(x.hex), h("span", { class: "mid" }, h("span", { class: "n", text: x.material + " · " + x.colour }), x.warning ? h("span", { class: "s", style: "color:var(--low)", text: "different" }) : h("span", { class: "s", style: "color:var(--ok)", text: "same colour ✓" }))))) : h("div", { class: "muted small", style: "padding:6px 0", text: "No free sets yet. Keep a set when a Bambu spool empties." }));
+        stop = listenTags(async code => {
+          const look = await api("/api/lookup?code=" + encodeURIComponent(code));
+          const set = look.freeSet || look.set;
+          if (!set) { toast("That tag isn't in a numbered set. Use NFC tag for a single tag, or add it when its Bambu spool is added.", true); return; }
+          const full = tags.sets.find(x => x.id === set.id) || set;
+          if (look.found && !confirm("Set #" + set.number + " is on " + look.filament.name + " now. Move it to this roll?")) return;
+          putSet(full);
+        });
+      } else {
+        body.replaceChildren(words, h("div", { class: "muted small", text: "Tap a MakerVault NFC sticker (written with Write a tag, or a blank one)." }));
+        stop = listenTags(async code => {
+          try { await api("/api/tag", { code, filamentId: f.id, rollId: rollId || null }); close(); toast("Tag is on this roll"); state.filament = null; if (done) done(); } catch (e) { toast(e.message, true); }
+        });
+      }
+    }
+    const back = sheet("Tag this roll?", h("div", { class: "muted small", style: "margin-bottom:10px", text: "Non-Bambu roll. Pick how you'll find it later." }), seg, body,
+      h("div", { class: "btns", style: "margin-top:12px" }, h("button", { class: "btn ghost", onclick: close }, "No tag")));
+    back.onclose = () => stop();
+    drawSeg(); draw();
+  }
+  // Which roll is it on? (open rolls, or an unopened one). pick(rollId|null)
+  function rollPick(f, pick) {
+    const items = f.open.map((r, i) => h("button", { class: "lrow", onclick: () => { back.close(); pick(r.id); } }, swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: "Open roll " + (i + 1) }), h("span", { class: "s", text: (r.percent === null ? "?" : r.percent + "%") + " left" + ((f.tags || []).some(t => t.roll === r.id) ? " · has a tag" : "") }))));
+    if (f.unopened) items.push(h("button", { class: "lrow", onclick: () => { back.close(); pick(null); } }, swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: "An unopened roll" }), h("span", { class: "s", text: f.unopened + " unopened" }))));
+    if (items.length === 1) { pick(f.open.length ? f.open[0].id : null); return; }
+    if (!items.length) { toast("This filament has no rolls. Add one first.", true); return; }
+    const back = sheet("Which roll is it on?", h("div", { class: "rows" }, items), h("div", { class: "btns", style: "margin-top:10px" }, h("button", { class: "btn ghost", onclick: () => back.close() }, "Cancel")));
+  }
+
+  // Note 8 (board 6): move the filament in slot s of machine m to another slot or machine.
+  async function moveSheet(fromM, fromS, filamentInfo) {
+    const { machines } = await api("/api/machines");
+    let target = machines.find(x => fromM && x.id !== fromM.id) || machines[0];
+    let pick = null, displaced = "storage";
+    const chips = h("div", { class: "pchips" }), list = h("div", { class: "rows" }), opts = h("div");
+    const go2 = h("button", { class: "btn primary", disabled: true }, "Move");
+    const draw = () => {
+      chips.replaceChildren(...machines.map(x => h("button", { class: "pchip" + (target && target.id === x.id ? " on" : ""), onclick: () => { target = x; pick = null; draw(); } }, x.name.replace(/^(Bambu Lab|Snapmaker) /, ""))));
+      list.replaceChildren(...(target ? target.slots : []).filter(x => !(fromM && target.id === fromM.id && x.slot === fromS.slot)).map(x => h("button", { class: "lrow" + (pick && pick.slot === x.slot ? " on" : ""), onclick: () => { pick = x; draw(); } },
+        h("span", { class: "slabel", text: x.label }), x.filament ? swatch(x.filament.hex) : h("span", { class: "sw grey" }), h("span", { class: "mid" }, h("span", { class: "n", text: x.filament ? x.filament.name + " " + x.filament.material : "(empty)" })), pick && pick.slot === x.slot ? h("span", { class: "pill", text: "here" }) : null)));
+      opts.replaceChildren();
+      if (pick && pick.filament) {
+        const radio = (v, text) => h("label", { class: "radiorow" + (displaced === v ? " on" : "") }, h("input", { type: "radio", name: "disp", checked: displaced === v, onchange: () => { displaced = v; draw(); } }), text);
+        opts.replaceChildren(h("div", { style: "font-weight:600;margin:10px 0 6px", text: pick.label + " has " + pick.filament.name + " " + pick.filament.material + ". What happens to it?" }),
+          radio("storage", "Back to storage" + (fromM ? " · " + fromS.label + " left empty" : "")),
+          fromM ? radio("swap", "Swap · it goes into " + fromM.name.replace(/^(Bambu Lab|Snapmaker) /, "") + " " + fromS.label) : null,
+          radio("elsewhere", "Somewhere else · pick a machine + slot next"));
+      }
+      go2.disabled = !pick;
+      go2.textContent = pick ? "Move " + filamentInfo.name.split(" ").slice(-1)[0] : "Move";
+    };
+    const back = sheet("Move " + filamentInfo.name + " " + (filamentInfo.material || ""),
+      h("div", { class: "muted small", style: "margin-bottom:8px", text: fromM ? "From " + fromM.name.replace(/^(Bambu Lab|Snapmaker) /, "") + " · " + fromS.label + ". Pick where it goes." : "Pick where it goes." }),
+      chips, list, opts, h("div", { class: "btns", style: "margin-top:12px" }, h("button", { class: "btn ghost", onclick: () => back.close() }, "Cancel"), go2));
+    // A displaced roll picked "somewhere else": cancelling its move leaves it in storage; the machine page refreshes either way.
+    if (!fromM) back.onclose = () => { if (!moved) render(); };
+    let moved = false;
+    go2.addEventListener("click", async () => {
+      try {
+        const r = await api("/api/move", { from: fromM ? { machine: fromM.id, slot: fromS.slot } : null, filament: filamentInfo.id, to: { machine: target.id, slot: pick.slot }, displaced: pick.filament ? displaced : "storage" });
+        moved = true; back.close(); state.filament = null;
+        toast(filamentInfo.name + " → " + target.name.replace(/^(Bambu Lab|Snapmaker) /, "") + " " + pick.label);
+        if (r.displaced) await moveSheet(null, null, r.displaced); else render();
+      } catch (e) { toast(e.message, true); }
+    });
+    draw();
+  }
+
+  // Board 11 (phone version): the numbered tag sets.
+  async function tagSetsScreen() {
+    const data = await api("/api/tags");
+    const rows = data.sets.map(x => h("div", { class: "frow" }, h("span", { class: "setbadge", text: String(x.number) }), swatch(x.hex),
+      h("span", { class: "mid" }, h("span", { class: "n", text: x.material + " · " + x.colour }), h("span", { class: "s", style: x.free ? "color:var(--ok)" : "", text: x.retired ? "Thrown out" : x.free ? "Free · waiting for a roll" : "On " + x.filament.name + " " + x.filament.material + (x.roll ? "" : " (unopened)") })),
+      x.retired ? null : h("button", { class: "btn small", style: "flex:0 0 auto", onclick: async () => {
+        const choice = x.free ? (confirm("Throw out set #" + x.number + "? Its number won't be used again.") ? "retire" : null) : (confirm("Take set #" + x.number + " off its roll and keep it free?") ? "free" : null);
+        if (!choice) return;
+        try { await api("/api/tag-set/" + x.id + "/" + choice, {}); render(); } catch (e) { toast(e.message, true); }
+      } }, x.free ? "Throw out" : "Take off")));
+    screen(header("Tag sets", data.sets.length + " sets · next free #" + data.next, { back: "#/more" }), h("main", null,
+      h("div", { class: "note", text: "Reused Bambu RFID tags, 2 per spool, with the number written on them. A set remembers the Bambu material and colour it came with (that's what the printer reads). Put a free set on a roll from that roll's page or when you open a new roll." }),
+      rows.length ? h("div", { class: "rows" }, rows) : h("div", { class: "muted", text: "No sets yet. Adding a Bambu roll asks you to tap its 2 tags." })), tabs("more"));
+  }
+  const star = f => f.favourite ? "★ " : "";
+  const favFirst = list => list.slice().sort((a, b) => (b.favourite ? 1 : 0) - (a.favourite ? 1 : 0));
 
   // ------------------------------------------------------------------ scanning (photo → read in this browser)
   let readerReady = null;
@@ -545,6 +821,24 @@
     }
     remember.addEventListener("click", async () => {
       remember.disabled = true;
+      // Stage 17: a spool tag points at one roll. A Bambu tag asks for its 2nd tag and becomes a numbered set.
+      if (/^NFC:/.test(code)) {
+        const { filament: f } = await api("/api/filament/" + pick);
+        remember.disabled = false;
+        rollPick(f, async rid => {
+          const look = await api("/api/lookup?code=" + encodeURIComponent(code));
+          if (look.set || look.freeSet) {
+            const set = look.set || look.freeSet;
+            const all = (await api("/api/tags?filament=" + f.id)).sets.find(x => x.id === set.id);
+            if (all && all.warning && !confirm(all.warning + " Use it anyway?")) return;
+            try { await api("/api/tag-set/" + set.id + "/put", { filamentId: f.id, rollId: rid }); toast("Set #" + set.number + " moved"); history.replaceState(null, "", "#/filament/" + f.id); render(); } catch (e) { toast(e.message, true); }
+            return;
+          }
+          if (bambuTag(code) && !move) { await tapTwoSheet(f, rid, code, () => { history.replaceState(null, "", "#/filament/" + f.id); render(); }); return; }
+          try { await api("/api/tag", { code, filamentId: f.id, rollId: rid }); toast(move ? "Tag moved" : "Tag remembered"); history.replaceState(null, "", "#/filament/" + f.id); render(); } catch (e) { toast(e.message, true); }
+        });
+        return;
+      }
       try {
         const r = await api("/api/barcode", { code, filamentId: pick, addUnopened: addOne.checked });
         replaceFilament(r.filament);
@@ -565,7 +859,8 @@
         searchBox("Search: brand, material, colour…", "", v => { words = v.toLowerCase().split(/\s+/).filter(Boolean); draw(); }),
         list,
         h("button", { class: "btn dashed wide", style: "margin-top:8px", onclick: () => go("#/add/" + encodeURIComponent(code)) }, "+ It's a new filament"),
-        h("label", { class: "check", style: "margin-top:8px" }, addOne, "Also add 1 unopened roll now"),
+        tag ? null : h("label", { class: "check", style: "margin-top:8px" }, addOne, "Also add 1 unopened roll now"),
+        tag ? h("button", { class: "btn ghost wide", style: "margin-top:8px", onclick: () => go("#/learn/" + encodeURIComponent(code) + "/supply") }, "It's on a supply instead…") : null,
         remember), tabs("scan"));
   }
 
@@ -931,9 +1226,9 @@
     const list = h("div", { class: "rows slotpick" });
     const draw = words => {
       const w = words.toLowerCase().split(/\s+/).filter(Boolean);
-      const shown = filaments.filter(f => f.total > 0 || (s.filament && s.filament.id === f.id)).filter(f => w.every(x => (f.name + " " + f.material + " " + f.colour).toLowerCase().includes(x))).slice(0, 40);
+      const shown = favFirst(filaments.filter(f => f.total > 0 || (s.filament && s.filament.id === f.id)).filter(f => w.every(x => (f.name + " " + f.material + " " + f.colour).toLowerCase().includes(x)))).slice(0, 40);
       list.replaceChildren(...shown.map(f => h("button", { class: "lrow", onclick: async () => { try { close(); await putInSlot(m, s, f.id, openBox.checked); render(); } catch (e) { toast(e.message, true); } } },
-        swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: f.name + " " + f.material }), h("span", { class: "s", text: rollsText(f) })))));
+        swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: star(f) + f.name + " " + f.material }), h("span", { class: "s", text: rollsText(f) })))));
       if (!shown.length) list.replaceChildren(h("div", { class: "muted small", style: "padding:8px 0", text: "No rolls match." }));
     };
     const pick = (hash) => { state.slotPick = { machine: m.id, machineName: m.name, slot: s.slot, label: s.label, open: openBox.checked }; close(); go(hash); };
@@ -944,6 +1239,7 @@
         h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Or pick from your filament" }),
         searchBox("Search: PETG black…", "", draw), list,
         h("label", { class: "check" }, openBox, "An unopened roll? Mark it opened"),
+        s.filament ? h("button", { class: "btn wide", style: "margin-bottom:8px", onclick: () => { close(); moveSheet(m, s, s.filament); } }, "Move " + s.filament.name + " to another slot or machine…") : null,
         h("div", { class: "btns" }, h("button", { class: "btn", onclick: async () => { try { close(); await putInSlot(m, s, null, false); render(); } catch (e) { toast(e.message, true); } } }, "Empty"), h("button", { class: "btn ghost", onclick: close }, "Cancel"))));
     draw("");
     document.body.append(back);
@@ -1086,21 +1382,30 @@
         if (await slotFound(r)) return;
         if (!r.found) {
           if (r.label) { card.replaceChildren(h("div", { class: "note warn", text: r.message })); return; }
+          if (r.freeSet) {
+            card.replaceChildren(h("div", { class: "box", style: "border-color:var(--blue)" }, h("div", { style: "display:flex;align-items:center;gap:12px" }, h("span", { class: "setbadge big", text: String(r.freeSet.number) }),
+              h("div", { style: "flex:1" }, h("div", { style: "font-weight:600", text: "Tag set #" + r.freeSet.number + " · free" }), h("div", { class: "muted small", text: "Came from " + r.freeSet.material + " · " + r.freeSet.colour + ". Not on a roll yet." }))),
+              h("button", { class: "btn primary wide", style: "margin-top:10px", onclick: () => { stopNfc(); go("#/learn/" + encodeURIComponent(r.code) + "/move"); } }, "Put it on a roll…")));
+            return;
+          }
           card.replaceChildren(h("div", { class: "box", style: "border-color:var(--blue)" }, h("div", { style: "font-weight:600", text: "New tag " + code }), h("div", { class: "muted small", text: "Not on a roll yet." }),
             h("button", { class: "btn primary wide", style: "margin-top:10px", onclick: () => { stopNfc(); go("#/learn/" + encodeURIComponent(r.code)); } }, "Which roll is it on?")));
           return;
         }
         if (r.supply) { card.replaceChildren(SUP().foundCard(r.supply, { leave: stopNfc })); return; }
-        const f = r.filament, first = f.open[0];
+        if (!r.found && r.freeSet) return;
+        // Stage 17: a tag on one roll shows that roll; a tag on an unopened roll offers to open it.
+        const f = r.filament, first = r.via === "tag" ? (r.roll ? f.open.find(x => x.id === r.roll) : null) : f.open[0];
         card.replaceChildren(h("div", { class: "box", style: "border-color:var(--blue)" },
           h("div", { style: "display:flex;align-items:center;gap:12px" }, swatch(f.hex, "big"),
             h("div", { style: "flex:1;min-width:0" }, h("div", { style: "font-weight:600;font-size:15px", text: f.name + " " + f.material }),
-              h("div", { class: "muted small", text: (first ? "open roll · " + (first.percent === null ? "?" : first.percent + "%") + " left" : f.unopened + " unopened") + " · " + (bambuTag(code) ? "Bambu spool tag" : "tag " + code) })),
+              h("div", { class: "muted small", text: (first ? "open roll · " + (first.percent === null ? "?" : first.percent + "%") + " left" : r.via === "tag" ? "an unopened roll" : f.unopened + " unopened") + " · " + (r.set ? "tag set #" + r.set.number : bambuTag(code) ? "Bambu spool tag" : "tag " + code) })),
             h("span", { class: "pill ok", text: "Just read" })),
           h("div", { class: "btns", style: "margin-top:12px" },
             h("button", { class: "btn primary", onclick: () => { stopNfc(); go("#/filament/" + f.id); } }, "Open roll"),
-            first ? h("button", { class: "btn", onclick: () => percentSheet("How much is left?", first.percent, v => change(f.id, "/roll/" + first.id, { percent: v }, () => shown(code))) }, "Set % left") : null),
-          /^NFC:/.test(lookupCode) && r.via === "barcode" ? h("button", { class: "btn ghost wide", style: "margin-top:8px", onclick: () => { stopNfc(); go("#/learn/" + encodeURIComponent(lookupCode) + "/move"); } }, "Move this tag to another roll") : null));
+            first ? h("button", { class: "btn", onclick: () => percentSheet("How much is left?", first.percent, v => change(f.id, "/roll/" + first.id, { percent: v }, nf => { if (v === 0) emptyFlow(nf, nf.open.find(x => x.id === first.id) || first, () => shown(code)); else shown(code); })) }, "Set % left") : null,
+            r.via === "tag" && !first && f.unopened ? h("button", { class: "btn", onclick: () => change(f.id, "/open-new", { tag: lookupCode }, () => { toast("Opened this roll"); shown(code); }) }, "Open this roll") : null),
+          /^NFC:/.test(lookupCode) && (r.via === "barcode" || r.via === "tag") ? h("button", { class: "btn ghost wide", style: "margin-top:8px", onclick: () => { stopNfc(); go("#/learn/" + encodeURIComponent(lookupCode) + "/move"); } }, r.set ? "Re-teach: put set #" + r.set.number + " on another roll" : "Re-teach this tag") : null));
         if (!keep.checked) stopNfc();
       } catch (e) { toast(e.message, true); }
     }
@@ -1199,7 +1504,7 @@
     outcome.addEventListener("change", () => percentRow.classList.toggle("hidden", outcome.value === "done"));
     const lines = h("div");
     const addLine = (filamentId, grams) => {
-      const sel = h("select", { class: "text", "aria-label": "Filament" }, h("option", { value: "", text: "Pick a filament…" }), ...fil.filaments.map(f => h("option", { value: f.id, text: f.name + " " + f.material })));
+      const sel = h("select", { class: "text", "aria-label": "Filament" }, h("option", { value: "", text: "Pick a filament…" }), ...favFirst(fil.filaments).map(f => h("option", { value: f.id, text: star(f) + f.name + " " + f.material })));
       if (filamentId) sel.value = filamentId;
       const g = h("input", { class: "text", value: grams ? String(Math.round(grams)) : "", inputmode: "decimal", style: "width:90px;text-align:right", "aria-label": "Grams", placeholder: "grams" });
       const row = h("div", { class: "logline" }, sel, g, h("span", { class: "muted", text: "g" }), h("button", { class: "sq", "aria-label": "Remove this filament", onclick: () => row.remove() }, "×"));
@@ -1227,6 +1532,7 @@
       try {
         const r = await api("/api/log", body);
         toast(r.notes.length ? r.notes[0] : "Print logged");
+        await emptiesAfterLog(r.empties);
         go("#/home");
       } catch (e) { save.disabled = false; toast(e.message, true); }
     });
@@ -1283,19 +1589,22 @@
     const machine = { value: file.machine || "" };
     const chips = h("div", { class: "pchips" });
     const rows = h("div");
-    const filamentSelect = (chosen, material) => {
-      const all = fil.filaments.slice().sort((a, b) => (window.MVStore.matchSliced([{ material, hex: "#808080" }], [], [a])[0].filament ? 0 : 1) - (window.MVStore.matchSliced([{ material, hex: "#808080" }], [], [b])[0].filament ? 0 : 1) || a.name.localeCompare(b.name));
-      const sel = h("select", { class: "text", style: "flex:1;min-width:0;min-height:38px", "aria-label": "Filament" }, h("option", { value: "", text: "Pick a filament…" }), ...all.map(f => h("option", { value: f.id, text: f.name + " " + f.material })));
+    const filamentSelect = (chosen, material, placeholder) => {
+      const fits = f => window.MVStore.matchSliced([{ material, hex: "#808080" }], [], [f])[0].filament ? 0 : 1;
+      const all = fil.filaments.slice().sort((a, b) => (b.favourite ? 1 : 0) - (a.favourite ? 1 : 0) || fits(a) - fits(b) || a.name.localeCompare(b.name));
+      const sel = h("select", { class: "text", style: "flex:1;min-width:0;min-height:38px", "aria-label": "Filament" }, h("option", { value: "", text: placeholder || "Pick a filament…" }), ...all.map(f => h("option", { value: f.id, text: star(f) + f.name + " " + f.material })));
       sel.value = chosen || "";
       return sel;
     };
     const drawRows = () => {
       const m = mach.machines.find(x => x.id === machine.value);
       const slots = m ? m.slots.filter(x => x.filament) : [];
-      const match = window.MVStore.matchSliced(plate.filament, slots, fil.filaments);
+      // Stage 17 note 11: with a printer picked, only what's loaded is matched (by actual colour); the rest says so.
+      const match = window.MVStore.matchSliced(plate.filament, slots, fil.filaments, !!m);
       rows.replaceChildren(...plate.filament.map((l, i) => {
         const on = h("input", { type: "checkbox", checked: true, "aria-label": "Used: " + l.material + " " + Math.round(l.grams) + " g" });
-        const sel = filamentSelect(match[i].filament, l.material);
+        const sel = filamentSelect(match[i].filament, l.material, match[i].notLoaded ? "Not loaded on " + shortMachine(m.name) + " — pick one" : null);
+        if (match[i].notLoaded) sel.classList.add("needpick");
         const g = h("input", { class: "text", value: String(Math.round(l.grams * 10) / 10), inputmode: "decimal", style: "width:64px;min-height:38px;text-align:right", "aria-label": "Grams for one copy" });
         const row = h("div", { class: "slotrow slotuse", style: "flex-wrap:wrap;padding:4px 0" }, on, h("span", { class: "slabel", text: match[i].slot || "—" }), swatch(l.hex), sel, g, h("span", { class: "muted small", text: "g" }));
         row.dataset.slicer = String(l.id); row.dataset.material = l.material; row.dataset.hex = l.hex;
@@ -1323,6 +1632,8 @@
       const share = n * pct / 100;
       const used = [...rows.querySelectorAll(".slotuse")].filter(r => r.querySelector("input[type=checkbox]").checked);
       const lines = [];
+      const unpicked = used.filter(r => !r.querySelector("select").value).length;
+      if (unpicked && !confirm(plural(unpicked, "colour") + " still say “pick one”. Log without taking " + (unpicked === 1 ? "it" : "them") + " off a roll?")) return;
       for (const r of used) {
         const g = parseFloat(r.querySelector("input.text").value.replace(",", "."));
         if (!(g >= 0 && g <= 100000)) { toast("Check the grams.", true); return; }
@@ -1333,6 +1644,7 @@
       try {
         const r = await api("/api/log", { title: name.value, copies: n, machine: machine.value || null, outcome: outcome.value, percent: pct, minutes: Math.round(time * 60), project: file.projectId, file: { key: file.key, plates: [plate.n] }, lines });
         toast(r.notes.length ? r.notes[0] : "Print logged");
+        await emptiesAfterLog(r.empties);
         go("#/home");
       } catch (e) { save.disabled = false; toast(e.message, true); }
     });
@@ -1383,6 +1695,7 @@
           h("button", { class: "frow", onclick: () => go("#/projects") }, icon("projects"), h("span", { class: "mid" }, h("span", { class: "n", text: "Projects" }), h("span", { class: "s", text: "Read only · open files on the computers" }))),
           h("button", { class: "frow", onclick: () => go("#/toprint") }, icon("projects"), h("span", { class: "mid" }, h("span", { class: "n", text: "To print list" }))),
           h("button", { class: "frow", onclick: () => go("#/scan-photo") }, icon("scan"), h("span", { class: "mid" }, h("span", { class: "n", text: "Scan from a photo" }), h("span", { class: "s", text: "If the live camera doesn't work" }))),
+          h("button", { class: "frow", onclick: () => go("#/tagsets") }, icon("tag"), h("span", { class: "mid" }, h("span", { class: "n", text: "Tag sets" }), h("span", { class: "s", text: "Reused Bambu RFID tags, numbered" }))),
           h("button", { class: "frow", onclick: () => go("#/nfc-blank") }, icon("tag"), h("span", { class: "mid" }, h("span", { class: "n", text: "Set up blank NFC tags" })))),
         h("div", { class: "box", style: "margin-top:14px" }, h("h2", { text: "Install" }),
           h("div", { class: "muted", text: "Android (Chrome): ⋮ › Add to Home screen or Install app. iPhone (Safari): Share › Add to Home Screen. It opens full screen with its own icon." })),
@@ -1395,7 +1708,7 @@
           if (!confirm("Set up MakerVault Mobile again? Changes not yet sent are lost; everything already synced stays in your Google Drive.")) return;
           store = E.emptyStore(); await saveNow(); location.hash = "#/setup"; render();
         } }, "Set up again"),
-        h("div", { class: "muted small", style: "margin-top:18px", text: "MakerVault Mobile (Stage 14). Barcode reading uses ZXing (Apache 2.0). The home Wi-Fi phone page from the laptop (Phone in the sidebar) still works too." }),
+        h("div", { class: "muted small", style: "margin-top:18px", text: "MakerVault Mobile (Stage 17). Bambu Lab colour names and codes as Bambu publishes them. Barcode reading uses ZXing (Apache 2.0). The home Wi-Fi phone page from the laptop (Phone in the sidebar) still works too." }),
         h("div", { class: "small", style: "margin-top:10px" }, h("a", { href: "privacy.html", style: "color:var(--blue-text)", text: "Privacy policy" }), h("span", { class: "muted", text: "  ·  " }), h("a", { href: "home.html", style: "color:var(--blue-text)", text: "About MakerVault" }))), tabs("more"));
   }
 
@@ -1404,6 +1717,8 @@
   let renderId = 0;
   async function render() {
     const id = ++renderId;
+    // Stage 17: a sheet (colour picker, move, tags…) never outlives the screen it was opened on.
+    document.querySelectorAll(".sheet-back").forEach(x => { if (x.close) x.close(); else x.remove(); });
     const raw = location.hash.replace(/^#\/?/, "");
     const parts = raw.split("/").map(decodeURIComponent);
     const [a, b, c] = parts;
@@ -1425,6 +1740,7 @@
       else if (a === "shopping") await shoppingScreen();
       else if (a === "drawer" && b) await suppliesScreen(b);
       else if (a === "nfc-blank") blankTagScreen();
+      else if (a === "tagsets") await tagSetsScreen();
       else if (a === "nfc-write") await nfcWritePick();
       else if (a === "nfc") await nfcReadScreen();
       else if (a === "log" && b === "type") await logScreen(null, true);

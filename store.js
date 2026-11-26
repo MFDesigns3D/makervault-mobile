@@ -41,6 +41,27 @@
     const c = i => parseInt(best.hex.substr(i, 2), 16), p = i => Math.round(c(i) * 0.65 + 255 * 0.35).toString(16).toUpperCase().padStart(2, "0");
     return "#" + p(1) + p(3) + p(5);
   }
+  // Stage 17: Bambu Lab's official colours (bambu-colours.js): [material, spool-label code, name, colour].
+  const BAMBU = () => (root.MVBambuColours || []);
+  const bambuKey = m => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  function bambuFind(name, material) {
+    const n = clean(name).toLowerCase();
+    if (!n) return null;
+    const hits = BAMBU().filter(b => b[2].toLowerCase() === n);
+    if (!hits.length) return null;
+    const k = bambuKey(material);
+    return hits.find(b => k && bambuKey(b[0]) === k) || hits.find(b => k && materialGroup(b[0]) === materialGroup(material)) || hits[0];
+  }
+  const bambuByCode = code => BAMBU().find(b => b[1] === String(code || "").trim()) || null;
+  const bambuFor = material => { const k = bambuKey(material); return k ? BAMBU().filter(b => bambuKey(b[0]) === k).sort((a, b) => a[2].localeCompare(b[2])) : []; };
+  // Same rule as the laptop's BambuColours.Guess: Bambu's own colour for a Bambu filament with an official name, otherwise
+  // the usual guess; a name the guesser doesn't know (e.g. "Rosewood") still gets Bambu's colour of that name.
+  function colourFor(name, material, brand) {
+    const b = bambuFind(name, material);
+    if (b && /bambu/i.test(brand || "")) return b[3];
+    const g = guessColour(name);
+    return g !== "#8A8F96" || !b ? g : b[3];
+  }
   function materialGroup(m) {
     m = (m || "").toUpperCase();
     for (const g of ["PETG", "TPU", "ASA", "ABS", "PLA", "PC"]) if (m.includes(g)) return g;
@@ -76,13 +97,16 @@
    * Basic counts), then the closest colour; each slot is used once. Lines with no good match come back empty to pick.
    *   lines: [{material, hex}]  slots: [{label, filament:{id, material, hex}}]  all: [{id, material, hex}]
    */
-  function matchSliced(lines, slots, all) {
+  function matchSliced(lines, slots, all, loadedOnly) {
     const used = new Set();
     const same = (a, b) => { const x = matKey(a), y = matKey(b); return x && y && (x === y || x.startsWith(y) || y.startsWith(x) || materialGroup(a) === materialGroup(b) && materialGroup(a) !== "Other"); };
     return lines.map(l => {
       const loaded = slots.filter(x => x.filament && !used.has(x.label) && same(x.filament.material, l.material))
         .map(x => ({ x, d: colourGap(x.filament.hex, l.hex) })).sort((p, q) => p.d - q.d)[0];
-      if (loaded && loaded.d <= 150) { used.add(loaded.x.label); return { slot: loaded.x.label, filament: loaded.x.filament.id }; }
+      // Stage 17: with a printer picked, "the same colour" is tighter (yellow isn't the gold silk in A2).
+      if (loaded && loaded.d <= (loadedOnly ? 60 : 150)) { used.add(loaded.x.label); return { slot: loaded.x.label, filament: loaded.x.filament.id }; }
+      // Stage 17 note 11: with a printer picked, only what's loaded is matched; the rest is left for Mike to pick.
+      if (loadedOnly) return { slot: null, filament: null, notLoaded: true };
       const other = all.filter(f => same(f.material, l.material)).map(f => ({ f, d: colourGap(f.hex, l.hex) })).sort((p, q) => p.d - q.d)[0];
       return { slot: null, filament: other && other.d <= 150 ? other.f.id : null };
     });
@@ -101,7 +125,30 @@
         id: row.id, name: row.brand ? row.brand + " " + row.colour : row.colour, material: row.material, brand: row.brand, colour: row.colour, hex: row.color_hex,
         diameter: row.diameter_mm, notes: row.notes || "", unopened, open, total: unopened + open.length, group: materialGroup(row.material),
         low: open.some(o => o.percent !== null && o.percent <= LOW_PERCENT), confirm: open.some(o => o.percent === null) || /confirm/i.test(row.notes || ""),
+        // Stage 17: starred, no rolls left (info kept), and the spool tags on each roll.
+        favourite: !!T("filament_favourites")[row.id], out: unopened + open.length === 0, tags: rollTags(row.id),
       };
+    }
+    // Stage 17: spool tags (RFID sets and single tags) on this filament's rolls. roll null = on an unopened roll.
+    function setOut(sid) { const st = sid && T("tag_sets")[sid]; return st ? { id: st.id, number: int(st.number), material: st.orig_material, colour: st.orig_colour, hex: st.orig_hex, retired: st.retired === "1" } : null; }
+    function rollTags(fid) {
+      const rolls = T("filament_open_rolls");
+      return Object.values(T("roll_tags")).filter(t => t.filament_id === fid).sort((a, b) => (a.code < b.code ? -1 : 1))
+        .map(t => ({ code: t.code, kind: t.kind, set: setOut(t.set_id), roll: t.roll_id && rolls[t.roll_id] ? t.roll_id : null }));
+    }
+    // Tags on "an unopened roll" of a filament with fewer unopened rolls than that move to its untagged open rolls
+    // (newest first): that roll was opened somewhere that didn't ask. Same as the laptop's ReconcileTags.
+    function reconcileTags(fid) {
+      const row = T("filaments")[fid];
+      if (!row) return;
+      const groups = {};
+      for (const t of Object.values(T("roll_tags")).filter(t => t.filament_id === fid && !t.roll_id).sort((a, b) => (a.updated_utc < b.updated_utc ? -1 : 1))) (groups[t.set_id || t.code] = groups[t.set_id || t.code] || []).push(t);
+      const list = Object.values(groups);
+      const extra = list.length - int(row.unopened);
+      if (extra <= 0) return;
+      const tagged = new Set(Object.values(T("roll_tags")).filter(t => t.filament_id === fid && t.roll_id).map(t => t.roll_id));
+      const free = Object.values(T("filament_open_rolls")).filter(r => r.filament_id === fid && !tagged.has(r.id)).sort((a, b) => int(b.position) - int(a.position));
+      list.slice(0, extra).forEach(g => { const r = free.shift(); if (r) g.forEach(t => { t.roll_id = r.id; t.updated_utc = now(); }); });
     }
     const filaments = () => Object.values(T("filaments")).sort((a, b) => (a.name_key < b.name_key ? -1 : 1)).map(filament);
     // Stage 14: "name" is the full name (maker + model + name, e.g. "Bambu Lab H2C Hotend 0.4 mm"); baseName is the item's own name.
@@ -188,6 +235,7 @@
       }
       for (const r of rolls) delete r._opened;
       row.updated_utc = now();
+      reconcileTags(f.id);
       return { percent, short: left, takes };
     }
 
@@ -202,6 +250,14 @@
         return row ? { found: true, via: "label", code: c, filament: filament(row) } : { found: false, label: true, code: c, message: "This MakerVault label is for a filament that's no longer in your list." };
       }
       if (/^MVF1:/i.test(c)) return { found: false, label: true, code: c, message: "This MakerVault label can't be read. Print a new one on the laptop." };
+      // Stage 17: a spool tag on one roll answers first; a tag of a kept set that's on no roll says so.
+      const rt = T("roll_tags")[c];
+      if (rt) {
+        const set = setOut(rt.set_id);
+        const fr = rt.filament_id && T("filaments")[rt.filament_id];
+        if (fr) { const roll = rt.roll_id && T("filament_open_rolls")[rt.roll_id] ? rt.roll_id : null; return { found: true, via: "tag", kind: "filament", code: c, filament: filament(fr), roll, set, unopened: !roll }; }
+        if (set) return { found: false, freeSet: set, code: c };
+      }
       const known = T("filament_barcodes")[c];
       const row = known && T("filaments")[known.filament_id];
       if (row) return { found: true, via: "barcode", kind: "filament", code: c, filament: filament(row) };
@@ -226,6 +282,7 @@
       if (old && old.supply_id === supplyId) return;
       if (Object.values(T("supply_barcodes")).filter(b => b.supply_id === supplyId).length >= 20) fail(400, "Up to 20 barcodes per item.");
       delete T("filament_barcodes")[c];
+      if (T("roll_tags")[c] && !T("roll_tags")[c].set_id) delete T("roll_tags")[c]; // Stage 17: re-teaching a tag to a supply
       T("supply_barcodes")[c] = { code: c, supply_id: supplyId, added_utc: now(), added_by: clean(((info && info()) || {}).phone || "Phone").slice(0, 80) };
       changed("supplies");
     }
@@ -297,6 +354,7 @@
       T("print_job_extra")[id] = { job_id: id, file_path: "", notes: clean(body.notes || "").slice(0, 2000), took: body.take === false ? "0" : "1", slicer_ids: lines.map(l => String(Math.max(0, Math.min(999, int(l.slicerId))))).join(",") };
       if (sf) for (const n of platesNo) T("print_job_plates")[sf.file_key + "\u001f" + n + "\u001f" + id] = { file_key: sf.file_key, plate: String(n), job_id: id };
       const notes = [];
+      const empties = []; // Stage 17: rolls this print emptied (0%): the phone asks "Is this roll empty?"
       lines.forEach((l, i) => {
         const f = l.filament && T("filaments")[l.filament] ? filament(T("filaments")[l.filament]) : null;
         const line = i + 1;
@@ -304,6 +362,7 @@
         if (!f || body.take === false) return;
         const took = takeGrams(f, Number(l.grams), l.roll || null);
         took.takes.forEach((t, s) => { T("print_job_takes")[id + "\u001f" + line + "\u001f" + (s + 1)] = { job_id: id, line: String(line), seq: String(s + 1), filament_id: f.id, roll_id: t.roll, percent: String(t.percent), opened: t.opened ? "1" : "0" }; });
+        for (const t of took.takes) { const r = T("filament_open_rolls")[t.roll]; if (r && int(r.percent_left) === 0 && !empties.some(e => e.roll === r.id)) empties.push({ filament: f.id, roll: r.id, name: f.name + " " + f.material }); }
         notes.push(f.name + " " + f.material + ": took " + took.percent + "% of a roll" + (took.short ? " (" + took.short + "% more than your rolls had — check them)" : ""));
       });
       if (body.fromToPrint && T("to_print")[body.fromToPrint] && outcome === "done") {
@@ -312,7 +371,7 @@
       }
       changed("print");
       void store;
-      return { job: id, notes };
+      return { job: id, notes, empties };
     }
 
     // ------------------------------------------------------------------ Stage 15: machines, loaded filament, maintenance
@@ -383,6 +442,7 @@
           const rid = E.newId();
           T("filament_open_rolls")[rid] = { id: rid, filament_id: fid, position: "0", percent_left: "100" };
           opened = true;
+          reconcileTags(fid);
         }
       }
       if ((row.filament_id || null) === fid && !opened) return { machine: machineOut(m), opened, changed: false };
@@ -451,6 +511,112 @@
       };
     }
 
+    // ------------------------------------------------------------------ Stage 17: spool tags, tag sets, empty rolls, moves
+    const isSerial = c => /^NFC:[0-9a-f]{8}$/i.test(c || "");
+    function unteach(c) { delete T("filament_barcodes")[c]; delete T("supply_barcodes")[c]; }
+    function checkRoll(fid, rid) {
+      if (!T("filaments")[fid]) fail(404, "That filament is not in your list any more.");
+      if (rid && !(T("filament_open_rolls")[rid] && T("filament_open_rolls")[rid].filament_id === fid)) fail(404, "That roll is not on the list any more.");
+    }
+    function tagSets(forFilament) {
+      const tags = Object.values(T("roll_tags"));
+      const fil = T("filaments");
+      const sets = Object.values(T("tag_sets")).sort((a, b) => int(a.number) - int(b.number)).map(st => {
+        const mine = tags.filter(t => t.set_id === st.id), on = mine.find(t => t.filament_id && fil[t.filament_id]);
+        const f = on ? filament(fil[on.filament_id]) : null;
+        return Object.assign(setOut(st.id), { codes: mine.map(t => t.code), filament: f ? { id: f.id, name: f.name, material: f.material, hex: f.hex } : null, roll: on && on.roll_id && T("filament_open_rolls")[on.roll_id] ? on.roll_id : null, free: st.retired !== "1" && !f, warning: forFilament ? mismatch(st, T("filaments")[forFilament]) : null });
+      });
+      const used = new Set(Object.values(T("tag_sets")).map(st => int(st.number)));
+      let next = 1; while (used.has(next)) next++;
+      return { sets, next };
+    }
+    function createSet(body) {
+      const codes = [...new Set((body.codes || []).map(cleanCode).filter(Boolean))];
+      if (codes.length < 1 || codes.length > 2) fail(400, "A tag set has 1 or 2 tags.");
+      const number = int(body.number);
+      if (number < 1 || number > 99999) fail(400, "Set numbers go from 1 to 99,999.");
+      checkRoll(body.filamentId, body.rollId || null);
+      if (Object.values(T("tag_sets")).some(st => int(st.number) === number)) fail(409, "Set #" + number + " already exists. Pick another number.");
+      for (const c of codes) { const old = T("roll_tags")[c]; if (old && old.set_id && T("tag_sets")[old.set_id]) fail(409, "That tag is already in set #" + T("tag_sets")[old.set_id].number + "."); }
+      const f = T("filaments")[body.filamentId], sid = E.newId(), t = now();
+      T("tag_sets")[sid] = { id: sid, number: String(number), orig_material: f.material, orig_colour: f.colour, orig_hex: f.color_hex, retired: "0", created_utc: t };
+      for (const c of codes) { unteach(c); T("roll_tags")[c] = { code: c, set_id: sid, filament_id: f.id, roll_id: body.rollId || null, kind: "rfid", updated_utc: t }; }
+      changed("filament");
+      return { set: setOut(sid), filament: filament(f) };
+    }
+    // Put a set on a roll (re-teach), free it (kept, no roll) or retire it (thrown out).
+    function setAction(sid, action, body) {
+      const st = T("tag_sets")[sid];
+      if (!st) fail(404, "That tag set is gone.");
+      const mine = Object.values(T("roll_tags")).filter(t => t.set_id === sid);
+      if (action === "put") {
+        checkRoll(body.filamentId, body.rollId || null);
+        if (!mine.length) fail(400, "This set has no tags yet.");
+        st.retired = "0";
+        mine.forEach(t => { t.filament_id = body.filamentId; t.roll_id = body.rollId || null; t.updated_utc = now(); });
+      } else if (action === "free") mine.forEach(t => { t.filament_id = null; t.roll_id = null; t.updated_utc = now(); });
+      else if (action === "retire") { mine.forEach(t => delete T("roll_tags")[t.code]); st.retired = "1"; }
+      else fail(404, "Not found.");
+      changed("filament");
+      return { set: setOut(sid), warning: action === "put" ? mismatch(st, T("filaments")[body.filamentId]) : null };
+    }
+    // Same rule as the laptop's TagRules.Mismatch: the printer reads the tags' own Bambu material and colour.
+    function mismatch(st, f) {
+      if (!st || !f) return null;
+      const kind = m => { const k = bambuKey(m); return k.endsWith("BASIC") && k.length > 5 ? k.slice(0, -5) : k; };
+      const sameMat = kind(st.orig_material) === kind(f.material);
+      const sameCol = clean(st.orig_colour).toLowerCase() === clean(f.colour).toLowerCase() || (isHex(st.orig_hex) && isHex(f.color_hex) && colourGap(st.orig_hex, f.color_hex) <= 60);
+      return sameMat && sameCol ? null : "Set #" + st.number + " was " + st.orig_material + " · " + st.orig_colour + ". The printer will think this roll is " + st.orig_colour.toLowerCase() + " " + st.orig_material + ".";
+    }
+    // One tag (an NFC sticker or a single RFID tag) taught to one roll (re-teaching it if it pointed at something else).
+    function teachTag(body) {
+      const c = cleanCode(body.code);
+      if (!c) fail(400, "A tag code must be 1 to 200 characters.");
+      checkRoll(body.filamentId, body.rollId || null);
+      unteach(c);
+      const old = T("roll_tags")[c];
+      T("roll_tags")[c] = { code: c, set_id: old ? old.set_id || null : null, filament_id: body.filamentId, roll_id: body.rollId || null, kind: isSerial(c) ? "rfid" : "nfc", updated_utc: now() };
+      if (old && old.set_id) for (const t of Object.values(T("roll_tags")).filter(x => x.set_id === old.set_id)) { t.filament_id = body.filamentId; t.roll_id = body.rollId || null; t.updated_utc = now(); }
+      changed("filament");
+      return { filament: filament(T("filaments")[body.filamentId]) };
+    }
+    // Note 12: the roll is empty: it comes off the list (the filament stays, so a new roll is one tap away); its sets are
+    // kept (free) or retired; single tags on it are let go.
+    function emptyRoll(fid, rid, keepTags) {
+      const r = T("filament_open_rolls")[rid];
+      if (!r || r.filament_id !== fid) fail(404, "That roll is not on the list any more.");
+      delete T("filament_open_rolls")[rid];
+      const kept = [], retired = [];
+      for (const t of Object.values(T("roll_tags")).filter(x => x.roll_id === rid)) {
+        const st = t.set_id && T("tag_sets")[t.set_id];
+        if (!st) { delete T("roll_tags")[t.code]; continue; }
+        if (keepTags) { t.filament_id = null; t.roll_id = null; t.updated_utc = now(); if (!kept.includes(int(st.number))) kept.push(int(st.number)); }
+        else { delete T("roll_tags")[t.code]; st.retired = "1"; if (!retired.includes(int(st.number))) retired.push(int(st.number)); }
+      }
+      const row = T("filaments")[fid];
+      row.updated_utc = now();
+      changed("filament");
+      const f = filament(row);
+      return { filament: f, keptSets: kept, retiredSets: retired, outOfStock: f.out };
+    }
+    // Note 8: move a filament to another slot (this machine or another). What was there goes back to storage, swaps into
+    // the slot it came from, or (elsewhere) comes back as "displaced" for the next pick.
+    function move(body) {
+      const slotRow = (m, n) => Object.values(T("machine_slots")).find(x => x.machine_id === m && int(x.slot) === int(n));
+      const to = body.to && slotRow(body.to.machine, body.to.slot);
+      if (!to) fail(404, "That slot is gone. Check the machines on the laptop.");
+      const from = body.from ? slotRow(body.from.machine, body.from.slot) : null;
+      if (body.from && !from) fail(404, "That slot is gone. Check the machines on the laptop.");
+      const fid = from ? from.filament_id : body.filament;
+      if (!fid || !T("filaments")[fid]) fail(400, "There's nothing to move.");
+      if (from === to) return { displaced: null };
+      const was = to.filament_id || null;
+      to.filament_id = fid;
+      if (from) from.filament_id = was && body.displaced === "swap" ? was : null;
+      changed("machines");
+      return { displaced: was && body.displaced === "elsewhere" ? (() => { const f = filament(T("filaments")[was]); return { id: f.id, name: f.name, material: f.material, hex: f.hex }; })() : null };
+    }
+
     // ------------------------------------------------------------------ the routes (same as the laptop's /api)
     return async function api(path, body) {
       const [route, query] = path.split("?");
@@ -473,7 +639,7 @@
         const sortCI = arr => [...new Set(arr)].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" }));
         return {
           materials: merge(sortCI(all.map(f => f.material)), COMMON_MATERIALS), brands: merge(sortCI(all.map(f => f.brand)), COMMON_BRANDS),
-          colours: merge(sortCI(all.map(f => f.colour)), COLOUR_NAMES).map(name => ({ name, hex: (all.find(f => f.colour.toLowerCase() === name.toLowerCase()) || {}).hex || guessColour(name) })),
+          colours: merge(sortCI(all.map(f => f.colour)), COLOUR_NAMES).map(name => ({ name, hex: (all.find(f => f.colour.toLowerCase() === name.toLowerCase()) || {}).hex || colourFor(name) })),
           diameters: ["1.75", "2.85"],
         };
       }
@@ -541,6 +707,15 @@
         return { supply: supply(x) };
       }
       if (a === "log" && post) return logPrint(body);
+      // ---------------------------------------------------------------- Stage 17
+      if (a === "favourites" && !post) return { ids: Object.keys(T("filament_favourites")) };
+      if (a === "bambu-colours" && !post) return { colours: q.code ? [bambuByCode(q.code)].filter(Boolean) : q.material != null ? bambuFor(q.material) : BAMBU() };
+      if (a === "tags" && !post) return tagSets(q.filament || null);
+      if (a === "tag-set" && s.length === 1 && post) return createSet(body);
+      if (a === "tag-set" && s.length === 3 && post) return setAction(s[1], s[2], body);
+      if (a === "tag" && s.length === 1 && post) return teachTag(body);
+      if (a === "tag" && s[1] === "forget" && post) { const c = cleanCode(body.code); const t = c && T("roll_tags")[c]; if (t && !t.set_id) { delete T("roll_tags")[c]; changed("filament"); } return { done: true }; }
+      if (a === "move" && post) return move(body);
       if (a === "filament") {
         if (s.length === 1 && !post) {
           const all = filaments();
@@ -555,7 +730,7 @@
           const existing = Object.values(T("filaments")).find(f => f.name_key === key);
           if (existing) fail(409, "You already have this filament.", { error: "You already have this filament.", existing: filament(existing) });
           const id = E.newId(), t = now();
-          T("filaments")[id] = { id, material, brand, colour, color_hex: isHex(body.hex) ? body.hex.toUpperCase() : guessColour(colour), diameter_mm: d, notes: "", unopened: String(unopened), name_key: key, created_utc: t, updated_utc: t };
+          T("filaments")[id] = { id, material, brand, colour, color_hex: isHex(body.hex) ? body.hex.toUpperCase() : colourFor(colour, material, brand), diameter_mm: d, notes: "", unopened: String(unopened), name_key: key, created_utc: t, updated_utc: t };
           if (body.openPercent != null) { const rid = E.newId(); T("filament_open_rolls")[rid] = { id: rid, filament_id: id, position: "0", percent_left: String(Math.max(0, Math.min(100, int(body.openPercent)))) }; }
           if (body.barcode) setBarcode(body.barcode, id);
           changed("filament");
@@ -580,6 +755,10 @@
             row.unopened = String(Math.max(0, int(row.unopened) - 1));
             const rid = E.newId();
             T("filament_open_rolls")[rid] = { id: rid, filament_id: id, position: String(rolls.reduce((m, r) => Math.max(m, int(r.position)), -1) + 1), percent_left: "100" };
+            // Stage 17: opened by tapping its tag ("open this roll"): that tag (and its set) is on the new roll now.
+            const tag = body.tag && T("roll_tags")[body.tag];
+            if (tag && tag.filament_id === id) for (const t of Object.values(T("roll_tags")).filter(x => x === tag || (tag.set_id && x.set_id === tag.set_id))) { t.roll_id = rid; t.updated_utc = now(); }
+            reconcileTags(id);
           });
         }
         if (post && s[2] === "notes") {
@@ -587,6 +766,29 @@
           if (notes.length > MAX_NOTES) fail(400, "Notes can be up to 2000 characters.");
           return changeFilament(id, row => { if (row.notes === notes) return false; row.notes = notes; });
         }
+        if (post && s[2] === "favourite") {
+          const on = !!body.on, favs = T("filament_favourites");
+          if (!T("filaments")[id]) fail(404, "That filament is not in your list any more.");
+          if (on && !favs[id] && Object.keys(favs).length >= 30) fail(400, "Up to 30 favourites. Un-star one first.");
+          if (on && !favs[id]) favs[id] = { filament_id: id, starred_utc: now() };
+          if (!on) delete favs[id];
+          changed("filament");
+          return { filament: filament(T("filaments")[id]) };
+        }
+        if (post && s[2] === "colour") {
+          // Stage 17 note 1: set the colour (name and swatch) on the phone too.
+          const row = T("filaments")[id];
+          if (!row) fail(404, "That filament is not in your list any more.");
+          const colour = clean(body.colour);
+          if (!colour) fail(400, "Give the colour a name.");
+          if (colour.length > 80) fail(400, "That colour name is too long.");
+          const hexv = isHex(body.hex) ? body.hex.toUpperCase() : colourFor(colour, row.material, row.brand);
+          const key = nameKey(row.material, row.brand, colour, row.diameter_mm);
+          const twin = Object.values(T("filaments")).find(f => f.id !== id && f.name_key === key);
+          if (twin) fail(409, "You already have " + (twin.brand ? twin.brand + " " : "") + twin.colour + " " + twin.material + ". Change that one instead.");
+          return changeFilament(id, r => { if (r.colour === colour && r.color_hex === hexv) return false; r.colour = colour; r.color_hex = hexv; r.name_key = key; });
+        }
+        if (post && s[2] === "roll" && s[3] && s[4] === "empty") return emptyRoll(id, s[3], body.keepTags !== false);
         if (post && s[2] === "roll" && s[3]) {
           const r = T("filament_open_rolls")[s[3]];
           if (s[4] === "used-up") return changeFilament(id, () => { if (!r || r.filament_id !== id) return false; delete T("filament_open_rolls")[s[3]]; });
@@ -608,5 +810,5 @@
     };
   }
 
-  root.MVStore = { createApi, ApiError, guessColour, nameKey, matchSliced, machineFor, titleFrom };
+  root.MVStore = { createApi, ApiError, guessColour, colourFor, bambuFind, bambuByCode, bambuFor, nameKey, matchSliced, machineFor, titleFrom };
 })(typeof self !== "undefined" ? self : globalThis);

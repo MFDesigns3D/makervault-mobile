@@ -252,3 +252,26 @@ select.text { width: 100%; min-height: 46px; border-radius: 10px; border: 1px so
 .numarrows { display: flex; align-items: center; gap: 6px; }
 .numarrows .sq { width: 44px; height: 44px; flex: none; font-size: 15px; color: var(--soft); display: flex; align-items: center; justify-content: center; padding: 0; }
 .numarrows input.text { width: 72px; flex: none; text-align: center; }
+/* Stage 17: colour picker, spool tags and tag sets, moving filament */
+.sheet { max-height: 92vh; overflow-y: auto; }
+.cgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.cchip { min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 10px; border: 1px solid var(--field); background: var(--bg); font-size: 12px; color: var(--text); padding: 4px; text-align: center; }
+.cchip.on { border: 2px solid var(--blue); background: var(--blue-bg); }
+.cchip .sw { width: 24px; height: 24px; border-radius: 7px; }
+.palette { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+.psw { height: 30px; border-radius: 6px; border: 1px solid var(--ring); }
+.anycolour { width: 44px; height: 32px; padding: 0; border: 1px solid var(--field); border-radius: 6px; background: none; }
+.tagcard { flex: 1; border-radius: 12px; padding: 12px; border: 1px solid var(--line); background: var(--bg); }
+.tagcard.got { background: #13261B; border-color: #2E6A44; }
+.tagcard.wait { background: var(--blue-bg); border: 2px solid var(--blue); }
+.setbadge { width: 34px; height: 34px; border-radius: 17px; border: 2px solid var(--ring); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0; }
+.setbadge.big { width: 52px; height: 52px; border-radius: 26px; border-color: var(--blue); font-size: 19px; }
+.setnum { width: 84px; text-align: center; font-size: 18px; font-weight: 700; }
+.radiorow { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 12px; border: 1px solid var(--field); border-radius: 10px; background: var(--bg); margin-bottom: 6px; font-size: 14px; }
+.radiorow.on { border: 2px solid var(--blue); background: var(--blue-bg); }
+.radiorow input { width: 18px; height: 18px; accent-color: var(--blue); }
+.linkish { background: none; border: 0; padding: 0; text-align: left; color: inherit; }
+select.needpick { border-color: var(--low-line); color: var(--low); }
+.lrow.on { background: var(--blue-bg); }
+.lrow .slabel { width: 54px; flex-shrink: 0; font-size: 13px; color: var(--muted); }
+.linkish, .linkish * { text-decoration: none; }
