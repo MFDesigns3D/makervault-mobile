@@ -88,7 +88,9 @@
     opts = opts || {};
     return h("header", { class: "top" },
       opts.back ? h("button", { class: "back", "aria-label": "Back", onclick: () => history.length > 1 ? history.back() : go(opts.back) }, "‹") : null,
-      h("div", { class: "titles" }, h("h1", { text: title }), sub ? h("div", { class: "sub", text: sub }) : null),
+      // Stage 18: the Home screen shows the MCP badge and "Maker Control Panel" (blue "Control Panel").
+      opts.brand ? h("img", { class: "brandmark", src: "icon-192.png", alt: "", width: "36", height: "36" }) : null,
+      h("div", { class: "titles" }, opts.brand ? h("h1", null, "Maker ", h("span", { class: "brandblue", text: "Control Panel" })) : h("h1", { text: title }), sub ? h("div", { class: "sub", text: sub }) : null),
       opts.right === undefined ? conn() : opts.right);
   }
   function tabs(active) {
@@ -333,7 +335,7 @@
         try { await api("/api/barcode/forget", { code }); render(); } catch (e) { toast(e.message, true); }
       } }, "Forget"))));
     screen(header("Barcodes & tags", f.name, { back: "#/filament/" + id }), h("main", null,
-      h("div", { class: "note", text: "Barcodes and NFC tags you taught MakerVault for this filament. Forget one to reuse it: tap or scan it again and pick a different roll." }),
+      h("div", { class: "note", text: "Barcodes and NFC tags you taught Maker Control Panel for this filament. Forget one to reuse it: tap or scan it again and pick a different roll." }),
       data.barcodes.length ? list : h("div", { class: "muted", text: "None yet. Scan a box's barcode to add one." }),
       h("button", { class: "btn primary wide", style: "margin-top:14px", onclick: () => go("#/scan") }, "Scan a barcode")), tabs("filament"));
   }
@@ -342,7 +344,7 @@
     const label = localLabel("MVF1:" + id);
     const f = data.filament;
     const canvas = drawLabel(f, label);
-    const save = h("a", { class: "btn primary wide", style: "display:flex;align-items:center;justify-content:center;text-decoration:none", download: "MakerVault label - " + f.name.replace(/[^\w \-]+/g, "") + ".png", href: canvas.toDataURL("image/png") }, "Save picture");
+    const save = h("a", { class: "btn primary wide", style: "display:flex;align-items:center;justify-content:center;text-decoration:none", download: "Maker Control Panel label - " + f.name.replace(/[^\w \-]+/g, "") + ".png", href: canvas.toDataURL("image/png") }, "Save picture");
     screen(header("QR label", f.name, { back: "#/filament/" + id }), h("main", null, canvas,
       h("div", { class: "note", text: "Stick this on the spool or its box. Scanning it opens this filament. Save the picture for a label-printer app, or print sheets of labels from the laptop (Filament › Print labels)." }),
       save), tabs("filament"));
@@ -370,7 +372,7 @@
     g.fillStyle = "#000"; fit(f.colour, 56, "700"); g.fillText(f.colour, tx, 150);
     g.fillStyle = "#222"; fit(f.brand || " ", 38, "500"); g.fillText(f.brand || "", tx, 210);
     fit(f.material + " · " + f.diameter + " mm", 34, "400"); g.fillText(f.material + " · " + f.diameter + " mm", tx, 262);
-    g.fillStyle = "#777"; g.font = "400 22px system-ui, sans-serif"; g.fillText("MakerVault", tx, 330);
+    g.fillStyle = "#777"; g.font = "400 22px system-ui, sans-serif"; g.fillText("Maker Control Panel", tx, 330);
     const dot = new Path2D(); dot.arc(tx + maxW - 30, 320, 22, 0, Math.PI * 2);
     g.fillStyle = hex(f.hex); g.fill(dot); g.strokeStyle = "#999"; g.lineWidth = 2; g.stroke(dot);
     return c;
@@ -559,7 +561,7 @@
           if (navigator.vibrate) navigator.vibrate(40);
           onTag(/^f-([0-9a-f-]{36})$/i.test(code) ? "MVF1:" + code.slice(2) : "NFC:" + code.toLowerCase());
         };
-      } catch (e) { if (onState) onState("error", e); toast(e.name === "NotAllowedError" ? "Allow NFC for MakerVault Mobile, and turn NFC on in the phone's settings." : "NFC couldn't start: " + (e.message || e), true); }
+      } catch (e) { if (onState) onState("error", e); toast(e.name === "NotAllowedError" ? "Allow NFC for Maker Control Panel Mobile, and turn NFC on in the phone's settings." : "NFC couldn't start: " + (e.message || e), true); }
     })();
     return () => abort.abort();
   }
@@ -622,7 +624,7 @@
           putSet(full);
         });
       } else {
-        body.replaceChildren(words, h("div", { class: "muted small", text: "Tap a MakerVault NFC sticker (written with Write a tag, or a blank one)." }));
+        body.replaceChildren(words, h("div", { class: "muted small", text: "Tap a Maker Control Panel NFC sticker (written with Write a tag, or a blank one)." }));
         stop = listenTags(async code => {
           try { await api("/api/tag", { code, filamentId: f.id, rollId: rollId || null }); close(); toast("Tag is on this roll"); state.filament = null; if (done) done(); } catch (e) { toast(e.message, true); }
         });
@@ -742,7 +744,7 @@
     } catch (e) { URL.revokeObjectURL(url); throw e; }
   }
   async function scanScreen() {
-    const pad = h("div", { class: "scanpad" }, h("div", { class: "frame" }, h("i")), h("div", { class: "muted", text: "Take a picture of a MakerVault QR label, or the barcode on a filament box or a supply" }));
+    const pad = h("div", { class: "scanpad" }, h("div", { class: "frame" }, h("i")), h("div", { class: "muted", text: "Take a picture of a Maker Control Panel QR label, or the barcode on a filament box or a supply" }));
     const out = h("div");
     const camera = h("input", { type: "file", accept: "image/*", capture: "environment", class: "hidden" });
     const gallery = h("input", { type: "file", accept: "image/*", class: "hidden" });
@@ -854,8 +856,8 @@
         h("div", { class: "note blue", text: move
           ? "Pick the roll this tag is on now. From then on, tapping it opens that roll. Nothing else changes."
           : tag
-          ? "Which roll is this tag on? Pick its filament once and MakerVault remembers the tag. Next time, tapping it opens the filament straight away."
-          : "Which filament is this box? Pick it once and MakerVault remembers the barcode. Next time, scanning it finds the filament straight away." }),
+          ? "Which roll is this tag on? Pick its filament once and Maker Control Panel remembers the tag. Next time, tapping it opens the filament straight away."
+          : "Which filament is this box? Pick it once and Maker Control Panel remembers the barcode. Next time, scanning it finds the filament straight away." }),
         searchBox("Search: brand, material, colour…", "", v => { words = v.toLowerCase().split(/\s+/).filter(Boolean); draw(); }),
         list,
         h("button", { class: "btn dashed wide", style: "margin-top:8px", onclick: () => go("#/add/" + encodeURIComponent(code)) }, "+ It's a new filament"),
@@ -896,7 +898,7 @@
           h("li", { text: "Write › Add a record › URL / URI." }),
           h("li", { text: "Paste the link exactly as copied (it starts with https://)." }),
           h("li", { text: "Tap Write and hold the tag to the back of the phone." }))),
-      h("div", { class: "note small", text: "Tapping the tag with MakerVault Mobile closed: Android asks to open the link, and it opens MakerVault Mobile at this roll. With Tap a tag open, there's no prompt. NTAG213/215/216 tags all work." })];
+      h("div", { class: "note small", text: "Tapping the tag with Maker Control Panel Mobile closed: Android asks to open the link, and it opens Maker Control Panel Mobile at this roll. With Tap a tag open, there's no prompt. NTAG213/215/216 tags all work." })];
   }
   async function nfcScreen(id) {
     const data = await api("/api/filament/" + id);
@@ -909,14 +911,14 @@
     const bytes = new Uint8Array(6); crypto.getRandomValues(bytes);
     const code = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
     screen(header("Blank NFC tags", "Write now, pick the roll later", { back: "#/nfc" }), h("main", null,
-      h("div", { class: "note blue", text: "Each tag needs its own link. Write this one to a tag; the first time you tap it, MakerVault asks which roll it's on. For the next tag, tap “New link”." }),
+      h("div", { class: "note blue", text: "Each tag needs its own link. Write this one to a tag; the first time you tap it, Maker Control Panel asks which roll it's on. For the next tag, tap “New link”." }),
       ...tagSteps(tagLink(code)),
       h("button", { class: "btn ghost wide", style: "margin-top:10px", onclick: () => blankTagScreen() }, "New link")), tabs("more"));
   }
   async function tagScreen(code) {
     const m = /^f-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(code || "");
     const lookupCode = m ? "MVF1:" + m[1] : /^[0-9a-z-]{4,40}$/i.test(code || "") ? "NFC:" + code.toLowerCase() : null;
-    if (!lookupCode) { errorScreen("NFC tag", new Error("This tag's link isn't one MakerVault made."), "#/filament"); return; }
+    if (!lookupCode) { errorScreen("NFC tag", new Error("This tag's link isn't one Maker Control Panel made."), "#/filament"); return; }
     const r = await api("/api/lookup?code=" + encodeURIComponent(lookupCode));
     if (r.found) { history.replaceState(null, "", r.supply ? "#/supply/" + r.supply.id : "#/filament/" + r.filament.id); render(); return; }
     if (r.label) { errorScreen("NFC tag", new Error(r.message), "#/filament"); return; }
@@ -1072,7 +1074,7 @@
         (async () => {
           try {
             const folder = await Drive.findFolder(folderName());
-            if (!folder) { joinPart.textContent = "No “" + folderName() + "” folder in your Google Drive yet. Start sync on the laptop first (MakerVault › Sync), then come back."; return; }
+            if (!folder) { joinPart.textContent = "No “" + folderName() + "” folder in your Google Drive yet. Start sync on the laptop first (Maker Control Panel › Sync), then come back."; return; }
             const files = await Drive.cloud.list(folder);
             const devices = [];
             for (const f of files) { const p = E.parseName(f.name); if (p && p.kind === "dev") { try { devices.push(JSON.parse(await Drive.cloud.read(f.id))); } catch (e) { } } }
@@ -1106,7 +1108,7 @@
       }
       steps.replaceChildren(
         step(1, signed, !signed, "Sign in with Google", signed ? "Signed in" + (Drive.email ? " as " + Drive.email : "") : "Your password goes only to Google.",
-          signed ? null : configured ? signButton : h("div", { class: "note warn", style: "margin:8px 0 0", text: "MakerVault Mobile isn't connected to Google yet. This is done once, during the Google setup on the laptop." })),
+          signed ? null : configured ? signButton : h("div", { class: "note warn", style: "margin:8px 0 0", text: "Maker Control Panel Mobile isn't connected to Google yet. This is done once, during the Google setup on the laptop." })),
         step(2, false, signed, "Open your MakerVault Sync", signed ? "" : "After signing in", joinPart),
         step(3, false, false, "Install on your home screen", "Opens full screen like an app, with its own icon. Chrome: ⋮ › Add to Home screen (or Install app). iPhone Safari: Share › Add to Home Screen."));
     }
@@ -1136,7 +1138,7 @@
     const nextNeed = next ? next.lines.reduce((s, l) => s + l.grams, 0) : 0;
     const nextHave = next && next.lines[0] && next.lines[0].filament ? (tp.needed.find(n => n.name.startsWith((fil.filaments.find(f => f.id === next.lines[0].filament) || {}).name || "\u0000")) || {}).have : null;
     const d = new Date();
-    screen(header("Workshop", d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }), { right: conn() }),
+    screen(header("Maker Control Panel", d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }), { right: conn(), brand: true }),
       h("main", null,
         store.state.removed ? h("div", { class: "note warn", text: "This phone was removed from sync on another device. More › Set up again." }) : null,
         // Stage 14 (board 1A): Projects on the home screen, with the most recently changed ones.
@@ -1325,7 +1327,7 @@
       video.srcObject = liveStream;
       await video.play();
     } catch (e) {
-      status.textContent = e && e.name === "NotAllowedError" ? "MakerVault Mobile needs the camera. Allow it in the address bar (🔒 › Permissions), or use a photo instead." : "The camera couldn't start: " + (e.message || e);
+      status.textContent = e && e.name === "NotAllowedError" ? "Maker Control Panel Mobile needs the camera. Allow it in the address bar (🔒 › Permissions), or use a photo instead." : "The camera couldn't start: " + (e.message || e);
       return;
     }
     status.textContent = "Reads as soon as it's in the frame. No photo needed.";
@@ -1371,7 +1373,7 @@
     keep.addEventListener("change", () => localStorage.setItem("mv.keepListening", keep.checked ? "1" : "0"));
     const ring = h("div", { class: "nfcring" + (supported ? " on" : "") }, h("div", null, icon("tag", "#8CC4FF", "2")));
     const words = h("div", { class: "nfcwords", text: supported ? "Tap Start, then hold the back of the phone to a spool." : "This browser can't read NFC tags. Android + Chrome can; iPhone can't from a web page." });
-    const sub = h("div", { class: "muted small", style: "text-align:center", text: supported ? "No “Open link” prompt while this screen is open." : "Tags still work: tapping one opens MakerVault Mobile." });
+    const sub = h("div", { class: "muted small", style: "text-align:center", text: supported ? "No “Open link” prompt while this screen is open." : "Tags still work: tapping one opens Maker Control Panel Mobile." });
     const card = h("div");
     const start = h("button", { class: "btn primary wide", disabled: !supported }, "Start listening");
     async function shown(code) {
@@ -1430,10 +1432,10 @@
         };
       } catch (e) {
         start.disabled = false;
-        toast(e.name === "NotAllowedError" ? "Allow NFC for MakerVault Mobile, and turn NFC on in the phone's settings." : "NFC couldn't start: " + (e.message || e), true);
+        toast(e.name === "NotAllowedError" ? "Allow NFC for Maker Control Panel Mobile, and turn NFC on in the phone's settings." : "NFC couldn't start: " + (e.message || e), true);
       }
     });
-    screen(header("Tap a tag", state.slotPick ? "Spool for " + state.slotPick.machineName + " · " + state.slotPick.label : "Reading inside MakerVault Mobile"), h("main", null, ring, words, sub, card,
+    screen(header("Tap a tag", state.slotPick ? "Spool for " + state.slotPick.machineName + " · " + state.slotPick.label : "Reading inside Maker Control Panel Mobile"), h("main", null, ring, words, sub, card,
       h("div", { style: "height:8px" }), start,
       h("label", { class: "check", style: "margin-top:10px" }, keep, "Keep listening (tap spool after spool)"),
       h("button", { class: "btn dashed wide", style: "margin-top:10px", onclick: () => { stopNfc(); go("#/nfc-write"); } }, "Write a tag for a roll…")), tabs("home"));
@@ -1578,7 +1580,7 @@
     screen(header("Log a print", "Pick the sliced file you printed", { back: "#/home" }), h("main", null, logTabs("file"),
       searchBox("Search: chain, phone stand…", "", v => { words = v; draw(); }),
       h("div", { class: "muted small", style: "margin:0 2px 8px", text: "Recent sliced files" }), list,
-      h("div", { class: "muted small", style: "margin-top:6px", text: "Only sliced 3MF files have grams: in Bambu Studio or Orca use Export plate sliced file (Ctrl+G) into a folder MakerVault watches. The laptop reads them and sends the numbers here; the files stay on Google Drive." })), tabs("home"));
+      h("div", { class: "muted small", style: "margin-top:6px", text: "Only sliced 3MF files have grams: in Bambu Studio or Orca use Export plate sliced file (Ctrl+G) into a folder Maker Control Panel watches. The laptop reads them and sends the numbers here; the files stay on Google Drive." })), tabs("home"));
   }
 
   async function fileLogScreen(key, plateNo) {
@@ -1688,7 +1690,7 @@
           h("div", { text: "Last synced " + last + (signedIn && Drive.email ? " · " + Drive.email : "") }),
           h("div", { class: "muted small", style: "margin-top:4px", text: "“" + folderName() + "” in your Google Drive. Changes made here wait on the phone when it's offline and go out when it's back." }),
           sync.message ? h("div", { class: "note warn", style: "margin:10px 0 0", text: sync.message }) : null,
-          conflicts ? h("div", { class: "note warn", style: "margin:10px 0 0", text: plural(conflicts, "thing") + " to check: open MakerVault on the laptop › Sync › Check changes." }) : null,
+          conflicts ? h("div", { class: "note warn", style: "margin:10px 0 0", text: plural(conflicts, "thing") + " to check: open Maker Control Panel on the laptop › Sync › Check changes." }) : null,
           h("button", { class: "btn primary wide", style: "margin-top:12px", onclick: async () => { await runSync(true); render(); } }, signedIn ? "Sync now" : "Sign in with Google")),
         recent.length ? h("div", { class: "box" }, h("h2", { text: "Recent changes from other devices" }), ...recent.map(r => h("div", { class: "s", style: "padding:4px 0" }, h("span", { style: "color:var(--blue-text)", text: r.device + "  " }), r.text))) : null,
         h("div", { class: "rows" },
@@ -1705,11 +1707,11 @@
         } }, "Sign out of Google") : null,
         h("div", { style: "height:10px" }),
         h("button", { class: "btn ghost danger wide", onclick: async () => {
-          if (!confirm("Set up MakerVault Mobile again? Changes not yet sent are lost; everything already synced stays in your Google Drive.")) return;
+          if (!confirm("Set up Maker Control Panel Mobile again? Changes not yet sent are lost; everything already synced stays in your Google Drive.")) return;
           store = E.emptyStore(); await saveNow(); location.hash = "#/setup"; render();
         } }, "Set up again"),
-        h("div", { class: "muted small", style: "margin-top:18px", text: "MakerVault Mobile (Stage 17). Bambu Lab colour names and codes as Bambu publishes them. Barcode reading uses ZXing (Apache 2.0). The home Wi-Fi phone page from the laptop (Phone in the sidebar) still works too." }),
-        h("div", { class: "small", style: "margin-top:10px" }, h("a", { href: "privacy.html", style: "color:var(--blue-text)", text: "Privacy policy" }), h("span", { class: "muted", text: "  ·  " }), h("a", { href: "home.html", style: "color:var(--blue-text)", text: "About MakerVault" }))), tabs("more"));
+        h("div", { class: "muted small", style: "margin-top:18px", text: "Maker Control Panel Mobile (Stage 18). Bambu Lab colour names and codes as Bambu publishes them. Barcode reading uses ZXing (Apache 2.0). The home Wi-Fi phone page from the laptop (Phone in the sidebar) still works too." }),
+        h("div", { class: "small", style: "margin-top:10px" }, h("a", { href: "privacy.html", style: "color:var(--blue-text)", text: "Privacy policy" }), h("span", { class: "muted", text: "  ·  " }), h("a", { href: "home.html", style: "color:var(--blue-text)", text: "About Maker Control Panel" }))), tabs("more"));
   }
 
   // ------------------------------------------------------------------ routing
@@ -1761,14 +1763,14 @@
       else if (a === "more") await moreScreen();
       else await homeScreen();
     } catch (e) {
-      if (id === renderId) errorScreen("MakerVault", e, "#/home");
+      if (id === renderId) errorScreen("Maker Control Panel", e, "#/home");
     }
     void id;
   }
   async function start() {
     const saved = await loadStore();
     if (saved && saved.version === 1) store = saved;
-    localApi = window.MVStore.createApi(() => store, changedLocally, () => ({ paired: true, library: "MakerVault", phone: store.state.deviceName, version: "Mobile" }));
+    localApi = window.MVStore.createApi(() => store, changedLocally, () => ({ paired: true, library: "Maker Control Panel", phone: store.state.deviceName, version: "Mobile" }));
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
     window.addEventListener("hashchange", render);
     window.addEventListener("online", () => runSync(false));

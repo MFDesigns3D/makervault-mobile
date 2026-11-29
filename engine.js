@@ -442,9 +442,9 @@
     const files = await cloud.list(folderId);
     const snaps = files.map(f => ({ f, p: parseName(f.name) })).filter(x => x.p && x.p.kind === "snap" && x.p.part === "main")
       .sort((a, b) => (when(b.f.modified) - when(a.f.modified)) || (b.p.seq - a.p.seq));
-    if (!snaps.length) throw new Error("The shared library has no full copy yet. Open MakerVault on the laptop and let it sync once.");
+    if (!snaps.length) throw new Error("The shared library has no full copy yet. Open Maker Control Panel on the laptop and let it sync once.");
     const snap = JSON.parse(await cloud.read(snaps[0].f.id));
-    if (snap.format !== "makervault-snapshot" || snap.version !== 1) throw new Error("The shared library was made by a newer MakerVault. Update MakerVault Mobile (reload the page).");
+    if (snap.format !== "makervault-snapshot" || snap.version !== 1) throw new Error("The shared library was made by a newer Maker Control Panel. Update Maker Control Panel Mobile (reload the page).");
     const fresh = emptyStore();
     Object.assign(store, fresh);
     importSnapshot(store, snap);

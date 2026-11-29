@@ -54,7 +54,7 @@
     if (res.status === 401) { sessionStorage.removeItem(KEY); throw new DriveError("Tap to sign in to Google again.", true); }
     if (res.status === 403) {
       const text = await res.text();
-      if (/insufficient|scope/i.test(text)) { sessionStorage.removeItem(KEY); localStorage.removeItem(CONSENT); throw new DriveError("MakerVault Mobile needs the Google Drive permission. Sign in again and tick Google Drive.", true); }
+      if (/insufficient|scope/i.test(text)) { sessionStorage.removeItem(KEY); localStorage.removeItem(CONSENT); throw new DriveError("Maker Control Panel Mobile needs the Google Drive permission. Sign in again and tick Google Drive.", true); }
       throw new DriveError("Google Drive said no (403). Try again in a minute.");
     }
     if (!res.ok) throw new DriveError("Google Drive answered " + res.status + ". Trying again later.");
@@ -107,7 +107,7 @@
     async ready(interactive) {
       if (root.MV_TEST_CLOUD) return true;
       if (saved()) { if (!Drive.email) learnEmail(); return true; }
-      if (!CONFIG.googleClientId) throw new DriveError("MakerVault Mobile isn't connected to Google yet (one-time setup).");
+      if (!CONFIG.googleClientId) throw new DriveError("Maker Control Panel Mobile isn't connected to Google yet (one-time setup).");
       if (!interactive) return false;
       return goToGoogle(localStorage.getItem(CONSENT) === "1" && !(answer && answer.error));
     },

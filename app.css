@@ -18,6 +18,9 @@ header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); paddin
 header.top .titles { flex: 1; min-width: 0; }
 header.top h1 { margin: 0; font-size: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header.top .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+/* Stage 18: Maker Control Panel badge and name on the Home screen */
+header.top .brandmark { width: 36px; height: 36px; border-radius: 8px; margin-right: 6px; flex: none; }
+header.top .brandblue { color: #2A9BFF; }
 .back { width: 44px; height: 44px; border: 0; background: transparent; color: var(--soft); font-size: 28px; margin-left: -12px; line-height: 1; }
 .conn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ok); background: none; border: 0; padding: 6px 0; }
 .conn i { width: 8px; height: 8px; border-radius: 4px; background: var(--ok); }

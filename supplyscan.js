@@ -64,7 +64,7 @@
         h("span", { class: "mid" }, h("span", { class: "n", text: name }), h("span", { class: "s", text: sub })), h("span", { class: "chev", text: "›" }));
       screen(header("New barcode", code + " · not known yet", { back: "#/scan" }),
         h("main", null,
-          h("div", { class: "note blue", text: "What is this? Pick once, and MakerVault remembers the barcode. Next time, scanning it finds it straight away." }),
+          h("div", { class: "note blue", text: "What is this? Pick once, and Maker Control Panel remembers the barcode. Next time, scanning it finds it straight away." }),
           h("div", { class: "rows" },
             row(ROLL, "Filament", "A roll or a box of rolls", "#/learn/" + enc(code) + "/filament"),
             row(BOX, "A supply", "Hotends, magnets, nozzles, glue, screws…", "#/learn/" + enc(code) + "/supply")),
@@ -173,7 +173,7 @@
             if (!confirm("Forget barcode " + b.code + "? Scanning it will ask again what it is.")) return;
             try { await api("/api/supply-barcode/forget", { code: b.code }); data.barcodes = data.barcodes.filter(c => c.code !== b.code); drawCodes(); toast("Barcode forgotten"); }
             catch (e) { if (e.status !== 401) toast(e.message, true); }
-          } }, "Forget"))) : [h("div", { class: "muted small", text: "No barcode yet. Scan the code on its box or bag: MakerVault asks what it is and remembers it." })]));
+          } }, "Forget"))) : [h("div", { class: "muted small", text: "No barcode yet. Scan the code on its box or bag: Maker Control Panel asks what it is and remembers it." })]));
       }
       drawCodes(); redraw();
       const info = [x.size && ["Size", x.size], ["Category", x.category], x.notes && ["Notes", x.notes]].filter(Boolean);

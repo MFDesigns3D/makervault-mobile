@@ -247,9 +247,9 @@
       const labelled = parseLabel(c, "MVF1:");
       if (labelled) {
         const row = T("filaments")[labelled];
-        return row ? { found: true, via: "label", code: c, filament: filament(row) } : { found: false, label: true, code: c, message: "This MakerVault label is for a filament that's no longer in your list." };
+        return row ? { found: true, via: "label", code: c, filament: filament(row) } : { found: false, label: true, code: c, message: "This Maker Control Panel label is for a filament that's no longer in your list." };
       }
-      if (/^MVF1:/i.test(c)) return { found: false, label: true, code: c, message: "This MakerVault label can't be read. Print a new one on the laptop." };
+      if (/^MVF1:/i.test(c)) return { found: false, label: true, code: c, message: "This Maker Control Panel label can't be read. Print a new one on the laptop." };
       // Stage 17: a spool tag on one roll answers first; a tag of a kept set that's on no roll says so.
       const rt = T("roll_tags")[c];
       if (rt) {
@@ -269,8 +269,8 @@
     // Stage 14: barcodes for supplies.
     const SUPPLY_CATEGORIES = ["Magnets", "Bearings", "Hotends & nozzles", "Fasteners", "Replacement parts", "Electronics", "Maintenance", "Packaging", "Other"];
     function ownLabel(c) {
-      if (/^MVF1:/i.test(c)) return "That is a MakerVault filament label; it already points at its filament.";
-      if (/^MVD1:/i.test(c)) return "That is a MakerVault drawer label; it already opens its drawer.";
+      if (/^MVF1:/i.test(c)) return "That is a Maker Control Panel filament label; it already points at its filament.";
+      if (/^MVD1:/i.test(c)) return "That is a Maker Control Panel drawer label; it already opens its drawer.";
       return null;
     }
     function setSupplyBarcode(code, supplyId) {
@@ -323,7 +323,7 @@
     function setBarcode(code, filamentId) {
       const c = cleanCode(code);
       if (!c) fail(400, "A barcode must be 1 to 200 characters.");
-      if (/^MVF1:/i.test(c)) fail(400, "That is a MakerVault label; it already points at its filament.");
+      if (/^MVF1:/i.test(c)) fail(400, "That is a Maker Control Panel label; it already points at its filament.");
       if (!T("filaments")[filamentId]) fail(404, "That filament is not in your list any more.");
       const old = T("filament_barcodes")[c];
       if (old && old.filament_id === filamentId) return;

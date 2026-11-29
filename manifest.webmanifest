@@ -1,7 +1,7 @@
 {
-  "name": "MakerVault Mobile",
-  "short_name": "MakerVault",
-  "description": "Your MakerVault workshop on your phone: filament, supplies, scanning, NFC tags and the print log.",
+  "name": "Maker Control Panel",
+  "short_name": "MCP",
+  "description": "Your Maker Control Panel workshop on your phone: filament, supplies, scanning, NFC tags and the print log.",
   "start_url": "./#/home",
   "scope": "./",
   "display": "standalone",
