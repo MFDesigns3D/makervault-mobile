@@ -167,7 +167,8 @@
       case "supply_barcodes": case "supply_makers": return sup(row.supply_id);
       case "filaments": return [V("brand"), V("colour"), V("material")].filter(Boolean).join(" ");
       case "filament_open_rolls": return fil(row.filament_id) + " · open roll";
-      case "filament_barcodes": case "filament_roll_grams": return fil(row.filament_id);
+      case "filament_barcodes": case "filament_roll_grams": case "filament_spool_grams": return fil(row.filament_id);
+      case "filament_roll_left": return fil(row.filament_id) + " · grams left";
       case "print_jobs": case "to_print": return V("title") || t.label;
       case "projects": return "Project “" + V("name") + "”";
       default: return V("name") || t.label;
@@ -177,7 +178,7 @@
     const what = display(store, t, row);
     if (kind === "deleted-here") return what + " · deleted on this phone, changed on another device";
     if (kind === "deleted-there") return what + " · deleted on another device, changed here";
-    const words = ({ percent_left: "amount left", unopened: "unopened rolls", quantity: "count", warn_below: "warn below", color_hex: "colour", buy_url: "shop link" })[column] || column.replace(/_/g, " ");
+    const words = ({ percent_left: "amount left", tenths: "grams left", at_percent: "amount left", unopened: "unopened rolls", quantity: "count", warn_below: "warn below", color_hex: "colour", buy_url: "shop link" })[column] || column.replace(/_/g, " ");
     return what + " · " + words;
   }
   function describe(store, t, op, row) {

@@ -278,3 +278,6 @@ select.needpick { border-color: var(--low-line); color: var(--low); }
 .lrow.on { background: var(--blue-bg); }
 .lrow .slabel { width: 54px; flex-shrink: 0; font-size: 13px; color: var(--muted); }
 .linkish, .linkish * { text-decoration: none; }
+/* Stage 19: Weigh it (scale reading − empty spool) */
+.weigh { display: flex; align-items: center; gap: 8px; }
+.weigh .text { flex: 1; min-width: 0; }

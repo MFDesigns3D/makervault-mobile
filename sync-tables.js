@@ -633,6 +633,88 @@ self.MV_TABLES = [
     ]
   },
   {
+    "name": "filament_roll_left",
+    "group": "filament",
+    "label": "Grams left",
+    "key": [
+      "roll_id"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "roll_id",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "filament_id",
+        "rule": "ask",
+        "ref": "filaments",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "tenths",
+        "rule": "count",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": 0,
+        "max": 200000
+      },
+      {
+        "name": "at_percent",
+        "rule": "count",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": 0,
+        "max": 100
+      }
+    ]
+  },
+  {
+    "name": "filament_spool_grams",
+    "group": "filament",
+    "label": "Empty spool weight",
+    "key": [
+      "filament_id"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "filament_id",
+        "rule": "ask",
+        "ref": "filaments",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "grams",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
     "name": "filament_favourites",
     "group": "filament",
     "label": "Favourite filament",
@@ -1718,6 +1800,59 @@ self.MV_TABLES = [
       },
       {
         "name": "opened",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
+    "name": "print_job_take_grams",
+    "group": "printlog",
+    "label": "Grams taken",
+    "key": [
+      "job_id",
+      "line",
+      "seq"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "job_id",
+        "rule": "ask",
+        "ref": "print_jobs",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "line",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "seq",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "tenths",
         "rule": "quiet",
         "ref": null,
         "nullable": false,

@@ -172,8 +172,10 @@
   async function loadFilament(force) { if (!state.filament || force) state.filament = await api("/api/filament"); return state.filament; }
   function amountText(f) {
     if (!f.open.length) return f.unopened ? "×" + f.unopened : "none";
-    return f.open.slice(0, 2).map(r => r.percent === null ? "?" : r.percent + "%").join(" · ") + (f.open.length > 2 ? " …" : "");
+    return f.open.slice(0, 2).map(r => gText(r.grams)).join(" · ") + (f.open.length > 2 ? " …" : "");
   }
+  // Stage 19: amounts left are grams ("950 g"), like the computers.
+  function gText(g) { return g === null || g === undefined ? "?" : g > 0 && g < 0.5 ? "<1 g" : Math.round(g).toLocaleString() + " g"; }
   function rollsText(f) {
     const parts = [f.material];
     if (f.unopened) parts.push(f.unopened + " unopened");
@@ -251,15 +253,52 @@
       h("button", { type: "button", class: "sq", "aria-label": "More: " + label, onclick: () => bump(step) }, "▲"));
   }
 
-  function percentSheet(title, current, onPick) {
-    const input = h("input", { class: "text", inputmode: "numeric", maxlength: "3", value: current === null || current === undefined ? "" : String(current), "aria-label": "Percent left" });
+  // Stage 19: a grams box with ▼/▲ (10 g) and quick picks, for a roll that isn't saved yet (adding a filament).
+  function gramsPick(title, current, onPick) {
+    const input = h("input", { class: "text", inputmode: "decimal", maxlength: "7", value: current === null || current === undefined ? "" : String(current), "aria-label": "Grams left" });
     const close = () => back.remove();
-    const pick = v => { if (!(v >= 0 && v <= 100)) { toast("Type a number from 0 to 100.", true); return; } close(); onPick(Math.round(v)); };
+    const pick = v => { if (!(v >= 0 && v <= 20000)) { toast("Type the grams left, 0 to 20,000.", true); return; } close(); onPick(Math.round(v * 10) / 10); };
     const back = h("div", { class: "sheet-back", onclick: e => { if (e.target === back) close(); } },
       h("div", { class: "sheet", role: "dialog", "aria-label": title },
-        h("h3", { text: title }), arrows(input, 0, 100, 5),
-        h("div", { class: "quick" }, [100, 75, 50, 25, 10, 0].map(v => h("button", { onclick: () => pick(v) }, v + "%"))),
+        h("h3", { text: title }), arrows(input, 0, 20000, 10),
+        h("div", { class: "quick" }, [1000, 750, 500, 250, 100].map(v => h("button", { onclick: () => pick(v) }, gText(v)))),
         h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: close }, "Cancel"), h("button", { class: "btn primary", onclick: () => pick(parseFloat(input.value)) }, "Save"))));
+    input.addEventListener("keydown", e => { if (e.key === "Enter") pick(parseFloat(input.value)); });
+    document.body.append(back);
+    setTimeout(() => input.focus(), 50);
+  }
+  // Stage 19 (Mike picked design B): how much is left in grams: type it (▼/▲ 10 g), a quick pick, or Weigh it
+  // (what the scale says − the empty spool, which is remembered for this filament). done(newFilament) after saving.
+  function gramsSheet(f, roll, done) {
+    const cur = roll ? roll.grams : null;
+    const input = h("input", { class: "text", inputmode: "decimal", maxlength: "7", value: cur === null || cur === undefined ? "" : String(Math.round(cur)), "aria-label": "Grams left" });
+    const scale = h("input", { class: "text", inputmode: "decimal", maxlength: "6", placeholder: "Scale reads", "aria-label": "What the scale says, in grams" });
+    const spool = h("input", { class: "text", inputmode: "decimal", maxlength: "5", value: f.spool ? String(f.spool) : "", placeholder: "Empty spool", "aria-label": "What an empty spool weighs, in grams" });
+    const result = h("div", { class: "muted small", style: "margin-top:6px" });
+    const calc = () => {
+      const a = parseFloat(scale.value), b = parseFloat(spool.value);
+      result.textContent = a >= 0 && b >= 1 ? "= " + gText(Math.max(0, a - b)) + " left" : f.spool ? "Put the roll on the scale and type what it says." : "Weigh an empty spool once: it's remembered for this filament.";
+    };
+    scale.addEventListener("input", calc); spool.addEventListener("input", calc); calc();
+    const close = () => back.remove();
+    const save = body => change(f.id, "/roll/" + roll.id, body, nf => { close(); if (done) done(nf); });
+    const pick = v => { if (!(v >= 0 && v <= 20000)) { toast("Type the grams left, 0 to 20,000.", true); return; } save({ grams: Math.round(v * 10) / 10 }); };
+    const weigh = () => {
+      const a = parseFloat(scale.value), b = parseFloat(spool.value);
+      if (!(a >= 0)) { toast("Type what the scale says.", true); return; }
+      if (!(b >= 1 && b <= 5000)) { toast("Type what an empty spool weighs.", true); return; }
+      save({ scale: a, spool: b });
+    };
+    const quick = [...new Set([f.full || 1000, 500, 250, 100, 50, 0])];
+    const back = h("div", { class: "sheet-back", onclick: e => { if (e.target === back) close(); } },
+      h("div", { class: "sheet", role: "dialog", "aria-label": "Grams left" },
+        h("h3", { text: "How much is left on this roll?" }), arrows(input, 0, 20000, 10),
+        h("div", { class: "muted small", style: "margin-top:6px", text: "Grams · full roll " + gText(f.full || 1000) }),
+        h("div", { class: "quick" }, quick.map(v => h("button", { onclick: () => pick(v) }, gText(v)))),
+        h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: close }, "Cancel"), h("button", { class: "btn primary", onclick: () => pick(parseFloat(input.value)) }, "Save")),
+        h("h3", { text: "Weigh it", style: "margin-top:16px" }),
+        h("div", { class: "weigh" }, scale, h("span", { class: "muted", text: "−" }), spool), result,
+        h("div", { class: "btns", style: "margin-top:10px" }, h("button", { class: "btn wide", onclick: weigh }, "Use the scale"))));
     input.addEventListener("keydown", e => { if (e.key === "Enter") pick(parseFloat(input.value)); });
     document.body.append(back);
     setTimeout(() => input.focus(), 50);
@@ -275,14 +314,16 @@
   function rollControls(f, roll, i, redraw) {
     const p = roll.percent;
     const tagText = [...new Set((f.tags || []).filter(t => t.roll === roll.id).map(t => t.set ? "set #" + t.set.number : t.kind === "rfid" ? "RFID tag" : "NFC tag"))].join(" · ");
-    const bar = h("span", { class: "bar" + (p !== null && p <= 10 ? " low" : "") }, h("b"));
+    const g = roll.grams;
+    const bar = h("span", { class: "bar" + (g !== null && g !== undefined && g <= 100 ? " low" : "") }, h("b"));
     bar.firstChild.style.width = (p || 0) + "%";
+    const emptied = nf => { redraw(nf); const now = nf.open.find(r => r.id === roll.id); if (now && now.grams === 0) emptyFlow(nf, now, r => { if (r) redraw(r.filament); }); };
     return h("div", { class: "roll" },
-      h("div", { class: "barline" }, bar, h("span", { class: "pct", text: p === null ? "?" : p + "%" })),
+      h("div", { class: "barline" }, bar, h("span", { class: "pct", text: gText(g) })),
       tagText ? h("div", { class: "muted small", style: "margin:-2px 0 6px", text: "Tags: " + tagText }) : null,
       h("div", { class: "btns" },
-        h("button", { class: "btn", disabled: p === null || p === 0, "aria-label": "Roll " + (i + 1) + ": 10% less", onclick: () => change(f.id, "/roll/" + roll.id, { delta: -10 }, nf => { redraw(nf); const now = nf.open.find(r => r.id === roll.id); if (now && now.percent === 0) emptyFlow(nf, now, r => { if (r) redraw(r.filament); }); }) }, "−10%"),
-        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": type the percent left", onclick: () => percentSheet("How much is left on this roll?", p, v => change(f.id, "/roll/" + roll.id, { percent: v }, nf => { redraw(nf); if (v === 0) emptyFlow(nf, nf.open.find(r => r.id === roll.id) || roll, r => { if (r) redraw(r.filament); }); })) }, "Type %"),
+        h("button", { class: "btn", disabled: g === null || g === 0, "aria-label": "Roll " + (i + 1) + ": 10 grams less", onclick: () => change(f.id, "/roll/" + roll.id, { deltaGrams: -10 }, emptied) }, "−10 g"),
+        h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": type or weigh the grams left", onclick: () => gramsSheet(f, roll, emptied) }, "Grams…"),
         h("button", { class: "btn", "aria-label": "Roll " + (i + 1) + ": used up", onclick: () => emptyFlow(f, roll, r => { if (r) redraw(r.filament); }) }, "Used up")));
   }
   async function filamentDetail(id) {
@@ -399,15 +440,15 @@
     const num = h("span", { class: "num", text: "1" });
     const step = d => { count = Math.max(0, Math.min(9999, count + d)); num.textContent = String(count); };
     const isOpen = h("input", { type: "checkbox" });
-    let openPercent = 100;
-    const pctButton = h("button", { class: "btn hidden", onclick: () => percentSheet("How much is left?", openPercent, v => { openPercent = v; pctButton.textContent = "Open roll: " + v + "% left"; }) }, "Open roll: 100% left");
+    let openGrams = 1000;
+    const pctButton = h("button", { class: "btn hidden", onclick: () => gramsPick("How much is left on the open roll?", openGrams, v => { openGrams = v; pctButton.textContent = "Open roll: " + gText(v) + " left"; }) }, "Open roll: 1,000 g left");
     isOpen.addEventListener("change", () => pctButton.classList.toggle("hidden", !isOpen.checked));
     const seg = h("div", { class: "seg", role: "group", "aria-label": "Diameter" });
     const drawSeg = () => seg.replaceChildren(...ch.diameters.map(d => h("button", { class: d === diameter ? "on" : "", "aria-pressed": String(d === diameter), onclick: () => { diameter = d; drawSeg(); } }, d + " mm")));
     drawSeg();
     const save = h("button", { class: "btn primary wide" }, "Save filament");
     save.addEventListener("click", async () => {
-      const body = { material: material.value.trim(), brand: brand.value.trim(), colour: colour.value.trim(), hex: pickedHex, diameter, unopened: count, openPercent: isOpen.checked ? openPercent : null, barcode: barcode || null };
+      const body = { material: material.value.trim(), brand: brand.value.trim(), colour: colour.value.trim(), hex: pickedHex, diameter, unopened: count, openGrams: isOpen.checked ? openGrams : null, barcode: barcode || null };
       if (!body.material || !body.colour) { toast("Material and colour are needed.", true); return; }
       if (!count && !isOpen.checked) { toast("Add at least one roll.", true); return; }
       save.disabled = true;
@@ -514,7 +555,7 @@
     const sets = [...new Set((f.tags || []).filter(t => t.roll === roll.id && t.set).map(t => t.set.number))];
     const last = f.unopened === 0 && f.open.length === 1;
     const step1 = sheet("Is this roll empty?",
-      h("div", { class: "muted", style: "margin-bottom:10px", text: f.name + " " + f.material + " is at " + (roll.percent === null ? "?" : roll.percent + "%") + ". If it's empty it comes off your list. The filament's info is kept so you can add a new roll in one tap." }),
+      h("div", { class: "muted", style: "margin-bottom:10px", text: f.name + " " + f.material + " is at " + gText(roll.grams) + ". If it's empty it comes off your list. The filament's info is kept so you can add a new roll in one tap." }),
       last ? h("div", { class: "note warn", text: "That was your last roll: it moves to Out of stock." }) : null,
       h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: () => { step1.close(); if (done) done(null); } }, "Not yet"),
         h("button", { class: "btn primary", onclick: () => { step1.close(); if (sets.length) step2(); else finish(true); } }, "Yes, it's empty")));
@@ -637,7 +678,7 @@
   }
   // Which roll is it on? (open rolls, or an unopened one). pick(rollId|null)
   function rollPick(f, pick) {
-    const items = f.open.map((r, i) => h("button", { class: "lrow", onclick: () => { back.close(); pick(r.id); } }, swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: "Open roll " + (i + 1) }), h("span", { class: "s", text: (r.percent === null ? "?" : r.percent + "%") + " left" + ((f.tags || []).some(t => t.roll === r.id) ? " · has a tag" : "") }))));
+    const items = f.open.map((r, i) => h("button", { class: "lrow", onclick: () => { back.close(); pick(r.id); } }, swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: "Open roll " + (i + 1) }), h("span", { class: "s", text: gText(r.grams) + " left" + ((f.tags || []).some(t => t.roll === r.id) ? " · has a tag" : "") }))));
     if (f.unopened) items.push(h("button", { class: "lrow", onclick: () => { back.close(); pick(null); } }, swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: "An unopened roll" }), h("span", { class: "s", text: f.unopened + " unopened" }))));
     if (items.length === 1) { pick(f.open.length ? f.open[0].id : null); return; }
     if (!items.length) { toast("This filament has no rolls. Add one first.", true); return; }
@@ -781,13 +822,13 @@
       function draw(x) {
         if (x) f = x;
         const first = f.open[0];
-        const what = first ? "open roll at " + (first.percent === null ? "?" : first.percent + "%") : f.unopened + " unopened";
+        const what = first ? "open roll at " + gText(first.grams) : f.unopened + " unopened";
         card.replaceChildren(
           h("div", { class: "who" }, swatch(f.hex), h("div", { style: "flex:1;min-width:0" }, h("div", { style: "font-weight:600", text: f.name + " · " + f.material }),
             h("div", { class: "muted small", text: (via === "label" ? "Found from its QR label" : "Found from its barcode") + " · " + what }))),
           h("div", { class: "btns" },
-            first ? h("button", { class: "btn", disabled: first.percent === null || first.percent === 0, onclick: () => change(f.id, "/roll/" + first.id, { delta: -10 }, draw) }, "−10%") : null,
-            first ? h("button", { class: "btn", onclick: () => percentSheet("How much is left?", first.percent, v => change(f.id, "/roll/" + first.id, { percent: v }, draw)) }, "Type %") : null,
+            first ? h("button", { class: "btn", disabled: first.grams === null || first.grams === 0, onclick: () => change(f.id, "/roll/" + first.id, { deltaGrams: -10 }, draw) }, "−10 g") : null,
+            first ? h("button", { class: "btn", onclick: () => gramsSheet(f, first, draw) }, "Grams…") : null,
             h("button", { class: "btn primary", onclick: () => go("#/filament/" + f.id) }, "Open it")));
       }
       draw();
@@ -1130,7 +1171,7 @@
   async function homeScreen() {
     const [fil, sup, tp, pr, mach] = await Promise.all([api("/api/filament"), api("/api/supplies"), api("/api/toprint"), loadProjects(true), api("/api/machines")]);
     const dueList = mach.machines.flatMap(m => m.reminders.filter(r => r.due).map(r => Object.assign({ machineName: m.name }, r)));
-    const low = fil.filaments.filter(f => f.low).map(f => ({ hex: f.hex, name: f.name + " " + f.material, sub: "last open roll · " + (f.open.find(o => o.percent !== null && o.percent <= 10) || { percent: "?" }).percent + "%", tag: "Low", go: "#/filament/" + f.id }))
+    const low = fil.filaments.filter(f => f.low).map(f => ({ hex: f.hex, name: f.name + " " + f.material, sub: "open roll · " + gText((f.open.filter(o => o.grams !== null).sort((a, b) => a.grams - b.grams)[0] || { grams: null }).grams) + " left", tag: "Low", go: "#/filament/" + f.id }))
       .concat(sup.items.filter(x => x.out || x.low).map(x => ({ hex: null, name: x.name, sub: [(sup.drawers.find(d => d.id === x.drawer) || {}).name || "Unsorted", x.quantity + " left"].join(" · "), tag: x.out ? "Out" : "Low", go: x.drawer ? "#/drawer/" + x.drawer : "#/drawer/unsorted" })));
     const tile = (icon2, label, go2) => h("button", { class: "htile", onclick: () => go(go2) }, icon(icon2, "#8CC4FF"), h("span", { text: label }));
     const recent = pr.projects.filter(p => !p.demo).slice().sort((a, b) => (Date.parse(b.updated) || 0) - (Date.parse(a.updated) || 0)).slice(0, 3);
@@ -1401,11 +1442,11 @@
         card.replaceChildren(h("div", { class: "box", style: "border-color:var(--blue)" },
           h("div", { style: "display:flex;align-items:center;gap:12px" }, swatch(f.hex, "big"),
             h("div", { style: "flex:1;min-width:0" }, h("div", { style: "font-weight:600;font-size:15px", text: f.name + " " + f.material }),
-              h("div", { class: "muted small", text: (first ? "open roll · " + (first.percent === null ? "?" : first.percent + "%") + " left" : r.via === "tag" ? "an unopened roll" : f.unopened + " unopened") + " · " + (r.set ? "tag set #" + r.set.number : bambuTag(code) ? "Bambu spool tag" : "tag " + code) })),
+              h("div", { class: "muted small", text: (first ? "open roll · " + gText(first.grams) + " left" : r.via === "tag" ? "an unopened roll" : f.unopened + " unopened") + " · " + (r.set ? "tag set #" + r.set.number : bambuTag(code) ? "Bambu spool tag" : "tag " + code) })),
             h("span", { class: "pill ok", text: "Just read" })),
           h("div", { class: "btns", style: "margin-top:12px" },
             h("button", { class: "btn primary", onclick: () => { stopNfc(); go("#/filament/" + f.id); } }, "Open roll"),
-            first ? h("button", { class: "btn", onclick: () => percentSheet("How much is left?", first.percent, v => change(f.id, "/roll/" + first.id, { percent: v }, nf => { if (v === 0) emptyFlow(nf, nf.open.find(x => x.id === first.id) || first, () => shown(code)); else shown(code); })) }, "Set % left") : null,
+            first ? h("button", { class: "btn", onclick: () => gramsSheet(f, first, nf => { const now = nf.open.find(x => x.id === first.id); if (now && now.grams === 0) emptyFlow(nf, now, () => shown(code)); else shown(code); }) }, "Grams left…") : null,
             r.via === "tag" && !first && f.unopened ? h("button", { class: "btn", onclick: () => change(f.id, "/open-new", { tag: lookupCode }, () => { toast("Opened this roll"); shown(code); }) }, "Open this roll") : null),
           /^NFC:/.test(lookupCode) && (r.via === "barcode" || r.via === "tag") ? h("button", { class: "btn ghost wide", style: "margin-top:8px", onclick: () => { stopNfc(); go("#/learn/" + encodeURIComponent(lookupCode) + "/move"); } }, r.set ? "Re-teach: put set #" + r.set.number + " on another roll" : "Re-teach this tag") : null));
         if (!keep.checked) stopNfc();

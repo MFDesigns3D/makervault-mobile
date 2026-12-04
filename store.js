@@ -9,7 +9,7 @@
   const COMMON_MATERIALS = ["PLA", "PLA Basic", "PLA Matte", "PLA Silk", "PLA Silk Dual", "PLA+", "PLA-CF", "PLA Sparkle", "PLA Marble", "PLA Wood", "PLA Gradient", "Support for PLA",
     "PETG", "PETG-HF", "PETG-CF", "PETG Translucent", "TPU 95A", "TPU 90A", "TPU 85A", "TPU for AMS", "ABS", "ABS-GF", "ASA", "PC", "PA-CF", "PVA"];
   const COMMON_BRANDS = ["Bambu Lab", "Elegoo", "eSun", "Polymaker", "Sunlu", "Overture", "Prusament", "Hatchbox", "Jayo", "Kingroon", "Creality", "Anycubic", "Snapmaker", "E3D", "Eryone", "Geeetech", "Giantarm"];
-  const LOW_PERCENT = 10, MAX_UNOPENED = 9999, MAX_OPEN = 999, MAX_NOTES = 2000, DEFAULT_ROLL_GRAMS = 1000;
+  const LOW_PERCENT = 10, LOW_GRAMS = 100, MAX_GRAMS = 20000, MAX_UNOPENED = 9999, MAX_OPEN = 999, MAX_NOTES = 2000, DEFAULT_ROLL_GRAMS = 1000;
   const KNOWN = [["pine green", "#0B5C4E"], ["sea green", "#2E8B6F"], ["forest green", "#1F5A2E"], ["hunter green", "#2B5B3A"], ["olive green", "#6B7A2E"], ["mint", "#8FD9B6"],
     ["lime", "#8FD13A"], ["sky blue", "#6CC4F0"], ["light blue", "#8CC8F2"], ["dark blue", "#1B2F7A"], ["navy", "#1B2A5C"], ["marine blue", "#1D3F8F"],
     ["cobalt blue", "#2547B8"], ["royal blue", "#2A4FCC"], ["azure", "#3FA9F5"], ["cyan", "#0EA5D8"], ["turquoise", "#1FB5AE"], ["teal", "#14857F"],
@@ -116,15 +116,36 @@
     // A phone set up before Stage 14 has no table yet for supply barcodes / makers: start them empty.
     const T = name => { const st = getStore(); return st.tables[name] || (st.tables[name] = {}); };
     const rollGrams = id => { const r = T("filament_roll_grams")[id]; return r ? int(r.grams) : DEFAULT_ROLL_GRAMS; };
+    // Stage 19: grams left on a roll (FilamentRules.GramsLeft / PercentFromGrams / WithGrams in MakerVault.Core, same sums).
+    // The exact grams (filament_roll_left) count only while the roll's percent is still the one they were written with.
+    const pctFromGrams = (g, full) => g <= 0 ? 0 : Math.min(100, Math.max(1, Math.floor(g * 100 / Math.max(1, full) + 0.5)));
+    function gramsLeft(r, full) {
+      const p = int(r.percent_left);
+      if (p < 0) return null;
+      const x = T("filament_roll_left")[r.id];
+      if (x && int(x.at_percent) === p) return int(x.tenths) / 10;
+      return Math.round(p * Math.max(1, full) / 100 * 10) / 10;
+    }
+    function setGrams(r, g, full) {
+      g = Math.round(Math.min(MAX_GRAMS, Math.max(0, Number(g) || 0)) * 10) / 10;
+      const p = pctFromGrams(g, full);
+      r.percent_left = String(p);
+      T("filament_roll_left")[r.id] = { roll_id: r.id, filament_id: r.filament_id, tenths: String(Math.round(g * 10)), at_percent: String(p) };
+    }
+    const dropGrams = rid => { delete T("filament_roll_left")[rid]; };
+    const gText = g => g == null ? "?" : g > 0 && g < 0.5 ? "<1 g" : Math.round(g).toLocaleString() + " g";
 
     function filament(row) {
       const rolls = Object.values(T("filament_open_rolls")).filter(r => r.filament_id === row.id).sort((a, b) => int(a.position) - int(b.position));
-      const open = rolls.map(r => ({ id: r.id, percent: int(r.percent_left) < 0 ? null : int(r.percent_left) }));
+      const full = rollGrams(row.id);
+      const open = rolls.map(r => ({ id: r.id, percent: int(r.percent_left) < 0 ? null : int(r.percent_left), grams: gramsLeft(r, full) }));
       const unopened = int(row.unopened);
+      const spool = T("filament_spool_grams")[row.id];
       return {
         id: row.id, name: row.brand ? row.brand + " " + row.colour : row.colour, material: row.material, brand: row.brand, colour: row.colour, hex: row.color_hex,
         diameter: row.diameter_mm, notes: row.notes || "", unopened, open, total: unopened + open.length, group: materialGroup(row.material),
-        low: open.some(o => o.percent !== null && o.percent <= LOW_PERCENT), confirm: open.some(o => o.percent === null) || /confirm/i.test(row.notes || ""),
+        full, spool: spool ? int(spool.grams) : null,
+        low: open.some(o => o.grams !== null && o.grams <= LOW_GRAMS), confirm: open.some(o => o.percent === null) || /confirm/i.test(row.notes || ""),
         // Stage 17: starred, no rolls left (info kept), and the spool tags on each roll.
         favourite: !!T("filament_favourites")[row.id], out: unopened + open.length === 0, tags: rollTags(row.id),
       };
@@ -166,7 +187,7 @@
     function have(f) {
       if (f.unopened === 0 && f.open.length > 0 && f.open.every(o => o.percent === null)) return null;
       const rg = rollGrams(f.id);
-      return f.open.reduce((s, o) => s + (o.percent || 0) * rg / 100, 0) + f.unopened * rg;
+      return f.open.reduce((s, o) => s + (o.grams || 0), 0) + f.unopened * rg;
     }
     function toPrint() {
       const items = Object.values(T("to_print")).sort((a, b) => int(a.position) - int(b.position));
@@ -203,18 +224,21 @@
 
     function takeGrams(f, grams, rollId) {
       // FilamentUse.Take: least-left open roll first, then the next; opens an unopened roll only when nothing is left.
-      const rg = rollGrams(f.id);
-      let left = grams <= 0 ? 0 : Math.ceil(Math.round(grams / Math.max(1, rg) * 100 * 1000) / 1000);
-      const percent = left;
+      // Stage 19: exact grams (to 0.1 g); each take also keeps its whole percent (rounded up) for older devices.
+      const rg = Math.max(1, rollGrams(f.id));
+      const want = Math.round(Math.max(0, Number(grams) || 0) * 10) / 10;
+      let left = want;
+      const pctOf = g => g <= 0 ? 0 : Math.ceil(Math.round(g / rg * 100 * 1000) / 1000);
       const rolls = Object.values(T("filament_open_rolls")).filter(r => r.filament_id === f.id).sort((a, b) => int(a.position) - int(b.position));
       const row = T("filaments")[f.id];
       const takes = [];
+      const has = r => { const g = gramsLeft(r, rg); return g === null ? 0 : g; };
       const from = r => {
-        const before = Math.max(0, int(r.percent_left));
-        const taken = Math.min(left, before);
-        r.percent_left = String(before - taken);
-        left -= taken;
-        if (taken > 0) takes.push({ roll: r.id, percent: taken, opened: !!r._opened });
+        const before = has(r);
+        const taken = Math.round(Math.min(left, before) * 10) / 10;
+        setGrams(r, before - taken, rg);
+        left = Math.round((left - taken) * 10) / 10;
+        if (taken > 0) takes.push({ roll: r.id, percent: pctOf(taken), grams: taken, opened: !!r._opened });
       };
       const open = () => {
         row.unopened = String(int(row.unopened) - 1);
@@ -222,13 +246,14 @@
         const pos = rolls.reduce((m, r) => Math.max(m, int(r.position)), -1) + 1;
         const r = { id, filament_id: f.id, position: String(pos), percent_left: "100", _opened: true };
         T("filament_open_rolls")[id] = r; rolls.push(r);
+        setGrams(r, rg, rg);
         return r;
       };
       if (left > 0 && rollId === "new" && int(row.unopened) > 0) from(open());
-      else if (left > 0 && rollId) { const r = rolls.find(x => x.id === rollId && int(x.percent_left) > 0); if (r) from(r); }
+      else if (left > 0 && rollId) { const r = rolls.find(x => x.id === rollId && has(x) > 0); if (r) from(r); }
       let guard = 0;
       while (left > 0 && guard++ < 2000) {
-        const r = rolls.filter(x => int(x.percent_left) > 0).sort((a, b) => int(a.percent_left) - int(b.percent_left))[0];
+        const r = rolls.filter(x => has(x) > 0).sort((a, b) => has(a) - has(b))[0];
         if (r) { from(r); continue; }
         if (int(row.unopened) > 0 && rolls.length < MAX_OPEN) { open(); continue; }
         break;
@@ -236,7 +261,7 @@
       for (const r of rolls) delete r._opened;
       row.updated_utc = now();
       reconcileTags(f.id);
-      return { percent, short: left, takes };
+      return { grams: want, percent: pctOf(want), short: left, takes };
     }
 
     function lookup(code) {
@@ -361,9 +386,12 @@
         T("print_job_filament")[id + "\u001f" + line] = { job_id: id, line: String(line), material: f ? f.material : clean(l.material || "PLA"), color_hex: f && isHex(f.hex) ? f.hex.toUpperCase() : isHex(l.hex) ? l.hex.toUpperCase() : "#808080", grams: String(Math.round(Number(l.grams) * 100) / 100), filament_id: f ? f.id : null };
         if (!f || body.take === false) return;
         const took = takeGrams(f, Number(l.grams), l.roll || null);
-        took.takes.forEach((t, s) => { T("print_job_takes")[id + "\u001f" + line + "\u001f" + (s + 1)] = { job_id: id, line: String(line), seq: String(s + 1), filament_id: f.id, roll_id: t.roll, percent: String(t.percent), opened: t.opened ? "1" : "0" }; });
+        took.takes.forEach((t, s) => {
+          T("print_job_takes")[id + "\u001f" + line + "\u001f" + (s + 1)] = { job_id: id, line: String(line), seq: String(s + 1), filament_id: f.id, roll_id: t.roll, percent: String(Math.max(1, t.percent)), opened: t.opened ? "1" : "0" };
+          T("print_job_take_grams")[id + "\u001f" + line + "\u001f" + (s + 1)] = { job_id: id, line: String(line), seq: String(s + 1), tenths: String(Math.round(t.grams * 10)) };
+        });
         for (const t of took.takes) { const r = T("filament_open_rolls")[t.roll]; if (r && int(r.percent_left) === 0 && !empties.some(e => e.roll === r.id)) empties.push({ filament: f.id, roll: r.id, name: f.name + " " + f.material }); }
-        notes.push(f.name + " " + f.material + ": took " + took.percent + "% of a roll" + (took.short ? " (" + took.short + "% more than your rolls had — check them)" : ""));
+        notes.push(f.name + " " + f.material + ": took " + gText(took.grams) + (took.short ? " (" + gText(took.short) + " more than your rolls had — check them)" : ""));
       });
       if (body.fromToPrint && T("to_print")[body.fromToPrint] && outcome === "done") {
         delete T("to_print")[body.fromToPrint];
@@ -586,6 +614,7 @@
       const r = T("filament_open_rolls")[rid];
       if (!r || r.filament_id !== fid) fail(404, "That roll is not on the list any more.");
       delete T("filament_open_rolls")[rid];
+      dropGrams(rid);
       const kept = [], retired = [];
       for (const t of Object.values(T("roll_tags")).filter(x => x.roll_id === rid)) {
         const st = t.set_id && T("tag_sets")[t.set_id];
@@ -732,6 +761,8 @@
           const id = E.newId(), t = now();
           T("filaments")[id] = { id, material, brand, colour, color_hex: isHex(body.hex) ? body.hex.toUpperCase() : colourFor(colour, material, brand), diameter_mm: d, notes: "", unopened: String(unopened), name_key: key, created_utc: t, updated_utc: t };
           if (body.openPercent != null) { const rid = E.newId(); T("filament_open_rolls")[rid] = { id: rid, filament_id: id, position: "0", percent_left: String(Math.max(0, Math.min(100, int(body.openPercent)))) }; }
+          // Stage 19: the open roll's amount in grams (a new filament's full roll is 1 kg until it's changed on a computer).
+          else if (body.openGrams != null) { const g = Number(body.openGrams); if (!isFinite(g) || g < 0 || g > MAX_GRAMS) fail(400, "Type the grams left, 0 to 20,000."); const rid = E.newId(); const r = T("filament_open_rolls")[rid] = { id: rid, filament_id: id, position: "0", percent_left: "100" }; setGrams(r, g, DEFAULT_ROLL_GRAMS); }
           if (body.barcode) setBarcode(body.barcode, id);
           changed("filament");
           return { filament: filament(T("filaments")[id]) };
@@ -791,7 +822,33 @@
         if (post && s[2] === "roll" && s[3] && s[4] === "empty") return emptyRoll(id, s[3], body.keepTags !== false);
         if (post && s[2] === "roll" && s[3]) {
           const r = T("filament_open_rolls")[s[3]];
-          if (s[4] === "used-up") return changeFilament(id, () => { if (!r || r.filament_id !== id) return false; delete T("filament_open_rolls")[s[3]]; });
+          if (s[4] === "used-up") return changeFilament(id, () => { if (!r || r.filament_id !== id) return false; delete T("filament_open_rolls")[s[3]]; dropGrams(s[3]); });
+          // Stage 19: amounts in grams: { grams } sets it, { deltaGrams } adds or takes some, { scale, spool } is "Weigh it"
+          // (scale reading − empty spool; the spool weight is remembered for this filament). { percent }/{ delta } still work.
+          if (body.grams != null || body.deltaGrams != null || body.scale != null) return changeFilament(id, () => {
+            if (!r || r.filament_id !== id) return false;
+            const full = rollGrams(id);
+            let g;
+            if (body.scale != null) {
+              const scale = Number(body.scale), spool = Number(body.spool);
+              if (!isFinite(scale) || scale < 0 || scale > 30000) fail(400, "Type what the scale says, in grams.");
+              if (!isFinite(spool) || spool < 1 || spool > 5000) fail(400, "Type what an empty spool weighs (1 to 5,000 g).");
+              const sp = Math.round(spool);
+              const had = T("filament_spool_grams")[id];
+              if (!had || int(had.grams) !== sp) T("filament_spool_grams")[id] = { filament_id: id, grams: String(sp) };
+              g = Math.max(0, scale - sp);
+            } else if (body.grams != null) {
+              g = Number(body.grams);
+              if (!isFinite(g) || g < 0 || g > MAX_GRAMS) fail(400, "Type the grams left, 0 to 20,000.");
+            } else {
+              const now0 = gramsLeft(r, full);
+              if (now0 === null) fail(400, "Type how much is left first.");
+              g = Math.max(0, Math.min(MAX_GRAMS, now0 + Number(body.deltaGrams)));
+            }
+            g = Math.round(g * 10) / 10;
+            if (gramsLeft(r, full) === g && T("filament_roll_left")[r.id]) return false;
+            setGrams(r, g, full);
+          });
           return changeFilament(id, () => {
             if (!r || r.filament_id !== id) return false;
             let value = body.percent;
@@ -803,6 +860,7 @@
             }
             if (int(r.percent_left) === value) return false;
             r.percent_left = String(Math.round(value));
+            dropGrams(r.id);
           });
         }
       }
