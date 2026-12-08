@@ -169,6 +169,7 @@
       case "filament_open_rolls": return fil(row.filament_id) + " · open roll";
       case "filament_barcodes": case "filament_roll_grams": case "filament_spool_grams": return fil(row.filament_id);
       case "filament_roll_left": return fil(row.filament_id) + " · grams left";
+      case "slot_tags": case "slot_confirmed": { const m = table(store, "machines")[row.machine_id]; return (m ? m.name : "A machine") + " · slot " + V("slot") + (t.name === "slot_tags" ? " · sticker" : ""); }
       case "print_jobs": case "to_print": return V("title") || t.label;
       case "projects": return "Project “" + V("name") + "”";
       default: return V("name") || t.label;

@@ -275,6 +275,14 @@
         return row ? { found: true, via: "label", code: c, filament: filament(row) } : { found: false, label: true, code: c, message: "This Maker Control Panel label is for a filament that's no longer in your list." };
       }
       if (/^MVF1:/i.test(c)) return { found: false, label: true, code: c, message: "This Maker Control Panel label can't be read. Print a new one on the laptop." };
+      // Stage 23: a sticker on a machine slot opens "What's in <slot> now?".
+      const st = T("slot_tags")[c];
+      if (st) {
+        const m = T("machines")[st.machine_id];
+        const row = m && Object.values(T("machine_slots")).find(x => x.machine_id === m.id && int(x.slot) === int(st.slot));
+        if (row) return { found: true, via: "slot", kind: "slot", code: c, machine: m.id, machineName: m.name, slot: int(st.slot), label: row.label };
+        return { found: false, label: true, code: c, message: "This sticker was on a slot that's no longer in Machines. Set up slot tags again." };
+      }
       // Stage 17: a spool tag on one roll answers first; a tag of a kept set that's on no roll says so.
       const rt = T("roll_tags")[c];
       if (rt) {
@@ -308,6 +316,7 @@
       if (Object.values(T("supply_barcodes")).filter(b => b.supply_id === supplyId).length >= 20) fail(400, "Up to 20 barcodes per item.");
       delete T("filament_barcodes")[c];
       if (T("roll_tags")[c] && !T("roll_tags")[c].set_id) delete T("roll_tags")[c]; // Stage 17: re-teaching a tag to a supply
+      delete T("slot_tags")[c]; // Stage 23
       T("supply_barcodes")[c] = { code: c, supply_id: supplyId, added_utc: now(), added_by: clean(((info && info()) || {}).phone || "Phone").slice(0, 80) };
       changed("supplies");
     }
@@ -353,6 +362,7 @@
       const old = T("filament_barcodes")[c];
       if (old && old.filament_id === filamentId) return;
       delete T("supply_barcodes")[c]; // one code points at one thing
+      delete T("slot_tags")[c];
       T("filament_barcodes")[c] = { code: c, filament_id: filamentId, added_utc: now() };
       changed("filament");
     }
@@ -440,7 +450,10 @@
       const fil = T("filaments");
       const slots = Object.values(T("machine_slots")).filter(x => x.machine_id === m.id).sort((a, b) => int(a.slot) - int(b.slot)).map(x => {
         const f = x.filament_id && fil[x.filament_id] ? filament(fil[x.filament_id]) : null;
-        return { slot: int(x.slot), label: x.label, filament: f ? { id: f.id, name: f.name, material: f.material, hex: f.hex, open: f.open.length, unopened: f.unopened } : null };
+        const conf = confirmed(m.id, int(x.slot), x.filament_id || null);
+        const sticker = Object.values(T("slot_tags")).find(t => t.machine_id === m.id && int(t.slot) === int(x.slot));
+        return { slot: int(x.slot), label: x.label, filament: f ? { id: f.id, name: f.name, material: f.material, hex: f.hex, open: f.open.length, unopened: f.unopened, grams: f.open.length ? f.open[0].grams : null } : null,
+          set: conf ? { how: conf.how, utc: conf.confirmed_utc } : null, sticker: sticker ? sticker.code : null };
       });
       const rem = reminders(m.id);
       const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
@@ -473,10 +486,53 @@
           reconcileTags(fid);
         }
       }
-      if ((row.filament_id || null) === fid && !opened) return { machine: machineOut(m), opened, changed: false };
+      const before = { filament: row.filament_id || null, confirmed: T("slot_confirmed")[slotKey(machineId, slotNo)] ? Object.assign({}, T("slot_confirmed")[slotKey(machineId, slotNo)]) : null };
+      const how = body.how === "tag" || body.how === "hand" ? body.how : null;
+      if ((row.filament_id || null) === fid && !opened) {
+        if (how) { confirm(machineId, slotNo, fid, how); changed("machines"); }
+        return { machine: machineOut(m), opened, changed: false, before };
+      }
       row.filament_id = fid;
+      if (how) confirm(machineId, slotNo, fid, how);
       changed("machines");
-      return { machine: machineOut(m), opened, changed: true };
+      return { machine: machineOut(m), opened, changed: true, before };
+    }
+    // Stage 23: how each slot was last set. It counts only while the slot still holds that filament.
+    const slotKey = (m, n) => m + "\u001f" + n;
+    function confirmed(machineId, slotNo, fid) {
+      const c = T("slot_confirmed")[slotKey(machineId, slotNo)] || Object.values(T("slot_confirmed")).find(x => x.machine_id === machineId && int(x.slot) === slotNo);
+      return c && (c.filament_id || null) === (fid || null) ? c : null;
+    }
+    function confirm(machineId, slotNo, fid, how) {
+      for (const [k, x] of Object.entries(T("slot_confirmed"))) if (x.machine_id === machineId && int(x.slot) === slotNo && k !== slotKey(machineId, slotNo)) delete T("slot_confirmed")[k];
+      T("slot_confirmed")[slotKey(machineId, slotNo)] = { machine_id: machineId, slot: String(slotNo), filament_id: fid || null, how, confirmed_utc: now() };
+    }
+    function undoSlot(machineId, slotNo, before) {
+      const m = T("machines")[machineId];
+      const row = m && Object.values(T("machine_slots")).find(x => x.machine_id === machineId && int(x.slot) === slotNo);
+      if (!row) fail(404, "That slot is gone. Check the machine on the laptop.");
+      const fid = before && before.filament && T("filaments")[before.filament] ? before.filament : null;
+      row.filament_id = fid;
+      for (const [k, x] of Object.entries(T("slot_confirmed"))) if (x.machine_id === machineId && int(x.slot) === slotNo) delete T("slot_confirmed")[k];
+      const c = before && before.confirmed;
+      if (c && ["tag", "hand", "printer"].includes(c.how)) T("slot_confirmed")[slotKey(machineId, slotNo)] = { machine_id: machineId, slot: String(slotNo), filament_id: c.filament_id || null, how: c.how, confirmed_utc: c.confirmed_utc || now() };
+      changed("machines");
+      return { machine: machineOut(m) };
+    }
+    // Stage 23: a sticker on a slot (one per slot; a code is a slot sticker OR a spool tag / barcode, never both).
+    function teachSlotTag(body) {
+      const c = cleanCode(body.code);
+      if (!c) fail(400, "A tag code must be 1 to 200 characters.");
+      const m = T("machines")[body.machine];
+      const row = m && Object.values(T("machine_slots")).find(x => x.machine_id === m.id && int(x.slot) === int(body.slot));
+      if (!row) fail(404, "That slot is gone. Check the machine on the laptop.");
+      unteach(c);
+      if (T("roll_tags")[c] && !T("roll_tags")[c].set_id) delete T("roll_tags")[c];
+      if (T("roll_tags")[c]) fail(409, "That tag is in a spool tag set. Use another sticker for the slot.");
+      for (const [k, t] of Object.entries(T("slot_tags"))) if (t.machine_id === m.id && int(t.slot) === int(body.slot)) delete T("slot_tags")[k];
+      T("slot_tags")[c] = { code: c, machine_id: m.id, slot: String(int(body.slot)), created_utc: now() };
+      changed("machines");
+      return { machine: machineOut(m) };
     }
     function maintenanceDone(taskId, body) {
       const t = T("maintenance_tasks")[taskId];
@@ -541,7 +597,7 @@
 
     // ------------------------------------------------------------------ Stage 17: spool tags, tag sets, empty rolls, moves
     const isSerial = c => /^NFC:[0-9a-f]{8}$/i.test(c || "");
-    function unteach(c) { delete T("filament_barcodes")[c]; delete T("supply_barcodes")[c]; }
+    function unteach(c) { delete T("filament_barcodes")[c]; delete T("supply_barcodes")[c]; delete T("slot_tags")[c]; }
     function checkRoll(fid, rid) {
       if (!T("filaments")[fid]) fail(404, "That filament is not in your list any more.");
       if (rid && !(T("filament_open_rolls")[rid] && T("filament_open_rolls")[rid].filament_id === fid)) fail(404, "That roll is not on the list any more.");
@@ -642,6 +698,8 @@
       const was = to.filament_id || null;
       to.filament_id = fid;
       if (from) from.filament_id = was && body.displaced === "swap" ? was : null;
+      confirm(to.machine_id, int(to.slot), fid, "hand"); // Stage 23: a move is your word
+      if (from) confirm(from.machine_id, int(from.slot), from.filament_id || null, "hand");
       changed("machines");
       return { displaced: was && body.displaced === "elsewhere" ? (() => { const f = filament(T("filaments")[was]); return { id: f.id, name: f.name, material: f.material, hex: f.hex }; })() : null };
     }
@@ -724,6 +782,9 @@
       // Stage 15: one machine, change what's loaded in a slot, tick off a reminder.
       if (a === "machine" && s.length === 2 && !post) { const m = T("machines")[s[1]]; if (!m) fail(404, "That machine is not in your workshop any more."); return { machine: machineOut(m) }; }
       if (a === "machine" && s.length === 3 && s[2] === "slot" && post) return setSlot(s[1], int(body.slot), body);
+      if (a === "machine" && s.length === 3 && s[2] === "slot-undo" && post) return undoSlot(s[1], int(body.slot), body.before);
+      if (a === "slot-tag" && s.length === 1 && post) return teachSlotTag(body);
+      if (a === "slot-tag" && s[1] === "forget" && post) { const c = cleanCode(body.code); if (c && T("slot_tags")[c]) { delete T("slot_tags")[c]; changed("machines"); } return { done: true }; }
       if (a === "maintenance" && s.length === 3 && s[2] === "done" && post) return maintenanceDone(s[1], body);
       if (a === "supply" && s[2] === "quantity" && post) {
         const delta = int(body.delta);

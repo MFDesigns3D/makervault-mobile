@@ -27,7 +27,7 @@
     return el;
   }
   const ICON = {
-    projects: "M4 5h16v14H4z M4 10h16", filament: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+    projects: "M4 5h16v14H4z M4 10h16", check: "M5 12l5 5 9-10", filament: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
     scan: "M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M7 12h10", more: "M5 12h.01 M12 12h.01 M19 12h.01",
     search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M20 20l-4-4",
     home: "M4 5h16v14H4z M4 10h16", supplies: "M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10",
@@ -961,6 +961,7 @@
     const lookupCode = m ? "MVF1:" + m[1] : /^[0-9a-z-]{4,40}$/i.test(code || "") ? "NFC:" + code.toLowerCase() : null;
     if (!lookupCode) { errorScreen("NFC tag", new Error("This tag's link isn't one Maker Control Panel made."), "#/filament"); return; }
     const r = await api("/api/lookup?code=" + encodeURIComponent(lookupCode));
+    if (r.found && r.via === "slot") { history.replaceState(null, "", "#/machine/" + r.machine + "/slot/" + r.slot); render(); return; }
     if (r.found) { history.replaceState(null, "", r.supply ? "#/supply/" + r.supply.id : "#/filament/" + r.filament.id); render(); return; }
     if (r.label) { errorScreen("NFC tag", new Error(r.message), "#/filament"); return; }
     history.replaceState(null, "", "#/learn/" + encodeURIComponent(r.code)); render();
@@ -1240,62 +1241,221 @@
       cards.length ? h("div", null, cards) : h("div", { class: "note", text: "No machines yet. On the laptop: Machines › Add my printers…" }),
       cards.length ? h("div", { class: "muted small", style: "padding:0 4px", text: "Coloured squares are what's loaded in each slot. Tap a printer to swap a spool or tick off maintenance." }) : null), tabs("home"));
   }
-  async function machineScreen(id) {
+  // Stage 23: each slot says how it was last set ("Tapped" / "By hand" / "Printer"), stickers on slots open "What's in
+  // <slot> now?" already listening for the spool's tag, and a tap shows what's loaded with Undo.
+  function setChip(s) {
+    if (!s.set) return null;
+    const words = { tag: "Tapped", hand: "By hand", printer: "Printer" }[s.set.how];
+    return words ? h("span", { class: "pill" + (s.set.how === "printer" ? " grey" : ""), text: words }) : null;
+  }
+  function setNote(s) {
+    if (!s.set) return "";
+    const d = new Date(s.set.utc), today = new Date().toDateString() === d.toDateString();
+    const when = today ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { day: "numeric", month: "short" });
+    return ({ tag: "tapped ", hand: "set by hand ", printer: "from the printer " })[s.set.how] + (today ? "today " : "") + when;
+  }
+  let machineListen = null;
+  function stopMachineListen() { if (machineListen) { machineListen(); machineListen = null; } }
+  async function machineScreen(id, openSlot) {
     const [{ machine: m }, fil] = await Promise.all([api("/api/machine/" + id), loadFilament(true)]);
     const slotRows = m.slots.map(s => h("div", { class: "slotrow" },
       h("span", { class: "slabel", text: s.label }), s.filament ? swatch(s.filament.hex) : h("span", { class: "sw grey" }),
-      h("span", { class: "mid", text: s.filament ? s.filament.name + " " + s.filament.material : "(empty)", style: s.filament ? "" : "color:var(--muted)" }),
+      h("span", { class: "mid" }, h("span", { class: "n", text: s.filament ? s.filament.name + " " + s.filament.material : "(empty)", style: s.filament ? "" : "color:var(--muted)" }),
+        s.set ? h("span", { class: "s", text: setNote(s) }) : null),
+      setChip(s),
       h("button", { class: "btn small", "aria-label": "Change " + s.label, onclick: () => slotSheet(m, s, fil.filaments) }, "Change")));
     const remRows = m.reminders.map(r => h("div", { class: "duerow" },
       h("div", { class: "mid" }, h("div", { text: r.name }), h("div", { class: "small", style: "color:" + (r.due ? "var(--low)" : r.soon ? "var(--soft)" : "var(--muted)"), text: (r.due ? r.dueText.toLowerCase() : r.dueText) + " · " + r.everyText + (r.supply ? " · uses " + r.supplyCount + " × " + r.supply : "") })),
       h("button", { class: "btn small" + (r.due ? " primary" : ""), onclick: e => doneToday(r, e.currentTarget, () => render()) }, "Done today")));
+    const stickers = m.slots.filter(s => s.sticker).length;
     screen(header(m.name, [m.kind, m.details].filter(Boolean).join(" · "), { back: "#/machines" }), h("main", null,
-      h("div", { class: "box" }, h("h2", { text: "Loaded filament" }), slotRows.length ? h("div", null, slotRows) : h("div", { class: "muted", text: "This machine has no filament slots. Add them on the laptop (⋯ › Edit)." })),
+      h("div", { class: "box" }, h("h2", { text: "Loaded filament" }), slotRows.length ? h("div", null, slotRows) : h("div", { class: "muted", text: "This machine has no filament slots. Add them on the laptop (⋯ › Edit)." }),
+        slotRows.length ? h("button", { class: "btn wide", style: "margin-top:10px", onclick: () => go("#/slottags/" + m.id) }, stickers ? "Slot tags · " + stickers + " of " + m.slots.length + " · set up more…" : "Set up slot tags…") : null,
+        stickers && "NDEFReader" in window ? h("div", { class: "muted small", style: "margin-top:8px", text: "Tap a slot's sticker any time to change what's in it." }) : null),
       h("div", { class: "box" }, h("h2", { text: "Maintenance" }), remRows.length ? h("div", null, remRows) : h("div", { class: "muted", text: "No reminders yet." }),
         h("div", { class: "muted small", style: "margin-top:8px", text: "Add or change reminders on the laptop (Machines › ⋯ › Maintenance…)." })),
       m.month.prints ? h("div", { class: "muted small", style: "padding:0 4px", text: plural(m.month.prints, "print") + " this month · " + m.month.hours + " print hours" }) : null), tabs("home"));
+    // While this screen is open, tapping a slot's sticker opens its sheet with no "Open link" prompt (once NFC is allowed).
+    stopMachineListen();
+    if (stickers && "NDEFReader" in window && localStorage.getItem("mv.nfcScanOk") === "1")
+      machineListen = listenTags(code => { if (!document.querySelector(".sheet-back")) slotTagTapped(code); });
+    if (openSlot != null) { const s = m.slots.find(x => x.slot === openSlot); if (s) slotSheet(m, s, fil.filaments); }
   }
-  async function putInSlot(m, s, filamentId, open) {
-    const r = await api("/api/machine/" + m.id + "/slot", { slot: s.slot, filament: filamentId, open });
+  async function slotTagTapped(code) {
+    try {
+      const r = await api("/api/lookup?code=" + encodeURIComponent(code));
+      if (r.found && r.via === "slot") { go("#/machine/" + r.machine + "/slot/" + r.slot); return true; }
+      if (r.found && r.filament) toast("That's a spool. Tap the slot's sticker first.", true);
+      return false;
+    } catch (e) { toast(e.message, true); return false; }
+  }
+  async function putInSlot(m, s, filamentId, open, how) {
+    const r = await api("/api/machine/" + m.id + "/slot", { slot: s.slot, filament: filamentId, open, how: how || "hand" });
     const now = r.machine.slots.find(x => x.slot === s.slot);
-    toast(now && now.filament ? s.label + ": " + now.filament.name + " " + now.filament.material + (r.opened ? " · opened a new roll" : "") : s.label + " is empty");
     state.filament = null;
+    if (how === "tag") doneCard(r.machine, now, r.before, r.opened);
+    else toast(now && now.filament ? s.label + ": " + now.filament.name + " " + now.filament.material + (r.opened ? " · opened a new roll" : "") : s.label + " is empty");
     return r;
   }
+  // Board 5: what's in the slot now, with Undo and Tap next slot.
+  function doneCard(m, s, before, opened) {
+    document.querySelectorAll(".donecard").forEach(x => x.remove());
+    if (!s) return;
+    const f = s.filament;
+    const card = h("div", { class: "donecard", role: "status" },
+      h("div", { style: "display:flex;align-items:center;gap:12px" }, h("span", { class: "donetick" }, icon("check", "#fff", "2.5")),
+        h("div", { style: "min-width:0" }, h("div", { style: "font-weight:600;font-size:15px", text: s.label + " now: " + (f ? f.name + " " + f.material : "empty") }),
+          h("div", { class: "small", style: "color:var(--soft)", text: (f ? (f.open ? (f.grams != null ? gText(f.grams) + " left · " : "") : "unopened · ") : "") + (opened ? "opened a new roll · " : "") + "confirmed by your tap" }))),
+      h("div", { class: "small", style: "color:var(--soft);margin-top:8px", text: "Your tap wins if the printer ever reports something else for this slot." }),
+      h("div", { class: "btns", style: "margin-top:10px" },
+        h("button", { class: "btn", onclick: async () => { card.remove(); try { await api("/api/machine/" + m.id + "/slot-undo", { slot: s.slot, before }); toast("Undone"); render(); } catch (e) { toast(e.message, true); } } }, "Undo"),
+        h("button", { class: "btn primary", onclick: () => { card.remove(); nextSlotSheet(m); } }, "Tap next slot")));
+    document.body.append(card);
+    setTimeout(() => card.remove(), 20000);
+  }
+  // "Tap next slot": listen for any slot's sticker (a short sheet), then that slot's sheet opens listening for its spool.
+  function nextSlotSheet(m) {
+    let stop = () => { };
+    const close = () => { stop(); back.remove(); };
+    const back = h("div", { class: "sheet-back", onclick: e => { if (e.target === back) close(); } },
+      h("div", { class: "sheet", role: "dialog", "aria-label": "Tap the next slot" },
+        h("div", { class: "listenbox" }, h("span", { class: "listenring" }, icon("tag", "#8CC4FF", "2")),
+          h("div", null, h("div", { style: "font-weight:600;font-size:15px", text: "Listening… tap the next slot's sticker" }), h("div", { class: "small", style: "color:var(--soft)", text: "Then tap the spool's tag." }))),
+        h("div", { class: "btns" }, h("button", { class: "btn ghost", onclick: close }, "Done"))));
+    back.close = close;
+    document.body.append(back);
+    stop = listenTags(async code => { if (await slotTagTapped(code)) close(); }, st => { if (st === "ready") localStorage.setItem("mv.nfcScanOk", "1"); });
+  }
   function slotSheet(m, s, filaments) {
-    const close = () => back.remove();
+    let stopListen = () => { };
+    const close = () => { stopListen(); back.remove(); };
     const openBox = h("input", { type: "checkbox", checked: localStorage.getItem("mv.slotOpen") !== "0" });
     openBox.addEventListener("change", () => localStorage.setItem("mv.slotOpen", openBox.checked ? "1" : "0"));
     const list = h("div", { class: "rows slotpick" });
     const draw = words => {
       const w = words.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = favFirst(filaments.filter(f => f.total > 0 || (s.filament && s.filament.id === f.id)).filter(f => w.every(x => (f.name + " " + f.material + " " + f.colour).toLowerCase().includes(x)))).slice(0, 40);
-      list.replaceChildren(...shown.map(f => h("button", { class: "lrow", onclick: async () => { try { close(); await putInSlot(m, s, f.id, openBox.checked); render(); } catch (e) { toast(e.message, true); } } },
+      list.replaceChildren(...shown.map(f => h("button", { class: "lrow", onclick: async () => { try { close(); await putInSlot(m, s, f.id, openBox.checked, "hand"); render(); } catch (e) { toast(e.message, true); } } },
         swatch(f.hex), h("span", { class: "mid" }, h("span", { class: "n", text: star(f) + f.name + " " + f.material }), h("span", { class: "s", text: rollsText(f) })))));
       if (!shown.length) list.replaceChildren(h("div", { class: "muted small", style: "padding:8px 0", text: "No rolls match." }));
     };
     const pick = (hash) => { state.slotPick = { machine: m.id, machineName: m.name, slot: s.slot, label: s.label, open: openBox.checked }; close(); go(hash); };
+    // Board 2: already listening for the spool's tag (Android Chrome), or pick by hand below.
+    const nfc = "NDEFReader" in window;
+    const listenWords = h("div", { style: "font-weight:600;font-size:15px", text: "Listening… tap the spool's tag" });
+    const listenSub = h("div", { class: "small", style: "color:var(--soft)", text: "NFC sticker, or a Bambu / reused RFID tag" });
+    const startBtn = h("button", { class: "btn small primary", style: "display:none" }, "Start");
+    const listenBox = nfc ? h("div", { class: "listenbox" }, h("span", { class: "listenring" }, icon("tag", "#8CC4FF", "2")), h("div", { style: "flex:1" }, listenWords, listenSub), startBtn) : null;
+    async function onTag(code) {
+      try {
+        const r = await api("/api/lookup?code=" + encodeURIComponent(code));
+        if (r.found && r.via === "slot") { close(); go("#/machine/" + r.machine + "/slot/" + r.slot); return; }
+        if (r.found && r.filament) { close(); await putInSlot(m, s, r.filament.id, openBox.checked, "tag"); render(); return; }
+        if (r.found && r.supply) { toast("That tag is on a supply (" + r.supply.name + "), not a spool.", true); return; }
+        if (r.freeSet) { toast("Tag set #" + r.freeSet.number + " isn't on a roll yet. Pick the roll below; teach the set later.", true); return; }
+        toast("New tag: pick its roll below. Teach the tag later from Tap a tag.", true);
+      } catch (e) { toast(e.message, true); }
+    }
+    function startListening() {
+      stopListen();
+      stopListen = listenTags(onTag, st => {
+        if (st === "ready") { localStorage.setItem("mv.nfcScanOk", "1"); startBtn.style.display = "none"; listenWords.textContent = "Listening… tap the spool's tag"; }
+        if (st === "error") { listenWords.textContent = "Tap Start to listen for the spool's tag"; startBtn.style.display = ""; }
+      });
+    }
+    startBtn.addEventListener("click", startListening);
     const back = h("div", { class: "sheet-back", onclick: e => { if (e.target === back) close(); } },
       h("div", { class: "sheet", role: "dialog", "aria-label": "What's in " + s.label + " now?" },
-        h("h3", { text: "What's in " + s.label + " now?" }),
-        h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: () => pick("#/scan") }, "Scan the spool"), "NDEFReader" in window ? h("button", { class: "btn primary", onclick: () => pick("#/nfc") }, "Tap the spool tag") : null),
-        h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Or pick from your filament" }),
+        h("div", { style: "display:flex;align-items:flex-start;gap:10px" },
+          h("div", { style: "flex:1" }, h("h3", { text: "What's in " + s.label + " now?", style: "margin-bottom:2px" }),
+            h("div", { class: "muted small", style: "margin-bottom:12px", text: m.name + (s.filament ? " · now: " + s.filament.name + " " + s.filament.material : " · empty now") })),
+          s.sticker ? h("span", { class: "pill", text: "Slot tag" }) : null),
+        listenBox,
+        h("div", { class: "btns" }, h("button", { class: "btn" + (nfc ? "" : " primary"), onclick: () => pick("#/scan") }, "Scan the spool")),
+        h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Or pick it yourself" }),
         searchBox("Search: PETG black…", "", draw), list,
         h("label", { class: "check" }, openBox, "An unopened roll? Mark it opened"),
         s.filament ? h("button", { class: "btn wide", style: "margin-bottom:8px", onclick: () => { close(); moveSheet(m, s, s.filament); } }, "Move " + s.filament.name + " to another slot or machine…") : null,
-        h("div", { class: "btns" }, h("button", { class: "btn", onclick: async () => { try { close(); await putInSlot(m, s, null, false); render(); } catch (e) { toast(e.message, true); } } }, "Empty"), h("button", { class: "btn ghost", onclick: close }, "Cancel"))));
+        h("div", { class: "btns" }, h("button", { class: "btn", onclick: async () => { try { close(); await putInSlot(m, s, null, false, "hand"); render(); } catch (e) { toast(e.message, true); } } }, "Empty"), h("button", { class: "btn ghost", onclick: close }, "Cancel"))));
+    back.close = close;
     draw("");
     document.body.append(back);
+    if (nfc && (localStorage.getItem("mv.nfcScanOk") === "1" || localStorage.getItem("mv.nfcOk") === "1")) startListening();
+    else if (nfc) { listenWords.textContent = "Tap Start to listen for the spool's tag"; startBtn.style.display = ""; }
   }
   // A spool found by the camera or an NFC tap while a slot is waiting (from "What's in A3 now?"): load it and go back.
   async function slotFound(r) {
     const p = state.slotPick;
-    if (!p || !r || !r.found || !r.filament) return false;
+    if (!p || !r || !r.found) return false;
+    if (r.via === "slot") { state.slotPick = null; stopCamera(); stopNfc(); go("#/machine/" + r.machine + "/slot/" + r.slot); return true; }
+    if (!r.filament) return false;
     state.slotPick = null;
-    await putInSlot({ id: p.machine }, { slot: p.slot, label: p.label }, r.filament.id, p.open);
     stopCamera(); stopNfc();
     go("#/machine/" + p.machine);
+    await putInSlot({ id: p.machine }, { slot: p.slot, label: p.label }, r.filament.id, p.open, "tag");
+    render();
     return true;
+  }
+
+  // ------------------------------------------------------------------ Stage 23: set up slot tags (board 1)
+  async function slotTagsScreen(id) {
+    const { machine: m } = await api("/api/machine/" + id);
+    const nfc = "NDEFReader" in window;
+    let at = m.slots.findIndex(s => !s.sticker); if (at < 0) at = 0;
+    let abort = null, running = false;
+    const listBox = h("div", { class: "rows" });
+    const prompt = h("div", { class: "nfcwords" });
+    const sub = h("div", { class: "muted small", style: "text-align:center" });
+    const ring = h("div", { class: "nfcring" + (nfc ? " on" : "") }, h("div", null, icon("tag", "#8CC4FF", "2")));
+    const startBtn = h("button", { class: "btn primary wide", disabled: !nfc }, "Start");
+    const skipBtn = h("button", { class: "btn" }, "Skip this slot");
+    const doneBtn = h("button", { class: "btn ghost" }, "Finish later");
+    function drawList() {
+      listBox.replaceChildren(...m.slots.map((s, i) => h("div", { class: "slotrow" + (i === at ? " on" : "") },
+        h("span", { class: "slabel", text: s.label }), h("span", { class: "mid", text: s.sticker ? "Sticker on ✓" : i === at ? "Next" : "No sticker yet", style: s.sticker ? "color:var(--ok)" : "color:var(--muted)" }),
+        s.sticker ? h("button", { class: "btn small ghost", onclick: async () => { await api("/api/slot-tag/forget", { code: s.sticker }); s.sticker = null; drawList(); } }, "Forget") : null,
+        h("button", { class: "btn small", onclick: () => { at = i; drawPrompt(); drawList(); if (running) writeNext(); } }, s.sticker ? "Redo" : "This one"))));
+    }
+    function drawPrompt() {
+      const s = m.slots[at];
+      prompt.textContent = !nfc ? "Writing stickers needs Android + Chrome." : s ? "Tap the sticker on slot " + s.label : "All done";
+      sub.textContent = nfc ? (running ? "Hold the back of the phone to the sticker. It gets a link that opens this slot." : "Tap Start, then hold the phone to the sticker on " + (s ? s.label : "the slot") + ".") : "Use the phone app on your Pixel to set up slot tags.";
+    }
+    async function writeNext() {
+      if (abort) abort.abort();
+      const s = m.slots[at];
+      if (!s) { running = false; toast("Slot tags done"); go("#/machine/" + m.id); return; }
+      running = true; drawPrompt();
+      const bytes = new Uint8Array(5); crypto.getRandomValues(bytes);
+      const short = "s-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      abort = new AbortController();
+      try {
+        await new window.NDEFReader().write({ records: [{ recordType: "url", data: tagLink(short) }] }, { signal: abort.signal });
+        localStorage.setItem("mv.nfcOk", "1");
+        const r = await api("/api/slot-tag", { code: "NFC:" + short, machine: m.id, slot: s.slot });
+        Object.assign(m, r.machine);
+        if (navigator.vibrate) navigator.vibrate(40);
+        toast(s.label + " sticker done");
+        const next = m.slots.findIndex((x, i) => i > at && !x.sticker);
+        at = next < 0 ? m.slots.length : next;
+        drawList();
+        if (at < m.slots.length) writeNext(); else { running = false; drawPrompt(); toast("Slot tags done"); }
+      } catch (e) {
+        if (e.name === "AbortError") return;
+        running = false; drawPrompt();
+        toast(e.name === "NotAllowedError" ? "Allow NFC for Maker Control Panel Mobile, then tap Start." : "Couldn't write the sticker: " + (e.message || e), true);
+      }
+    }
+    startBtn.addEventListener("click", writeNext);
+    skipBtn.addEventListener("click", () => { at = Math.min(m.slots.length, at + 1); drawList(); drawPrompt(); if (running) writeNext(); });
+    doneBtn.addEventListener("click", () => { if (abort) abort.abort(); go("#/machine/" + m.id); });
+    drawList(); drawPrompt();
+    screen(header("Set up slot tags", m.name, { back: "#/machine/" + m.id }), h("main", null,
+      h("div", { class: "note blue", text: "Stick an NFC sticker on each slot. The phone writes a link onto it: tapping it later opens “What's in this slot now?”, listening for the spool's tag. Stickers can be redone any time." }),
+      ring, prompt, sub, h("div", { style: "height:8px" }), startBtn,
+      h("div", { class: "btns", style: "margin-top:8px" }, skipBtn, doneBtn),
+      h("div", { class: "box", style: "margin-top:12px" }, h("h2", { text: "Slots" }), listBox)), tabs("home"));
+    state.stopSlotWrite = () => { if (abort) abort.abort(); };
   }
 
   // ------------------------------------------------------------------ live camera (no photos saved)
@@ -1423,6 +1583,7 @@
         const r = await api("/api/lookup?code=" + encodeURIComponent(lookupCode));
         if (navigator.vibrate) navigator.vibrate(40);
         if (await slotFound(r)) return;
+        if (r.found && r.via === "slot") { stopNfc(); go("#/machine/" + r.machine + "/slot/" + r.slot); return; }
         if (!r.found) {
           if (r.label) { card.replaceChildren(h("div", { class: "note warn", text: r.message })); return; }
           if (r.freeSet) {
@@ -1459,6 +1620,7 @@
         nfcReader = new window.NDEFReader();
         await nfcReader.scan({ signal: nfcAbort.signal });
         words.textContent = "Ready. Hold the back of the phone to a spool.";
+        localStorage.setItem("mv.nfcScanOk", "1");
         start.textContent = "Listening…"; start.disabled = true;
         nfcReader.onreadingerror = () => toast("That tag couldn't be read. Try again.", true);
         nfcReader.onreading = ev => {
@@ -1767,6 +1929,9 @@
     const [a, b, c] = parts;
     if (a !== "scan") stopCamera();
     if (a !== "nfc") stopNfc();
+    stopMachineListen();
+    if (state.stopSlotWrite) { state.stopSlotWrite(); state.stopSlotWrite = null; }
+    document.querySelectorAll(".donecard").forEach(x => { if (a !== "machine") x.remove(); });
     if (!["scan", "scan-photo", "nfc", "machine"].includes(a)) state.slotPick = null;
     try {
       if (!store.state.deviceId || a === "setup") { await setupScreen(); return; }
@@ -1779,7 +1944,9 @@
       else if (a === "supplies") await suppliesScreen(null);
       else if (a === "toprint") await toPrintScreen();
       else if (a === "machines") await machinesScreen();
+      else if (a === "machine" && b && c === "slot") await machineScreen(b, parseInt(parts[3], 10));
       else if (a === "machine" && b) await machineScreen(b);
+      else if (a === "slottags" && b) await slotTagsScreen(b);
       else if (a === "shopping") await shoppingScreen();
       else if (a === "drawer" && b) await suppliesScreen(b);
       else if (a === "nfc-blank") blankTagScreen();

@@ -1329,6 +1329,119 @@ self.MV_TABLES = [
     ]
   },
   {
+    "name": "slot_tags",
+    "group": "machines",
+    "label": "Slot tag",
+    "key": [
+      "code"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "code",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "machine_id",
+        "rule": "ask",
+        "ref": "machines",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "slot",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "created_utc",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
+    "name": "slot_confirmed",
+    "group": "machines",
+    "label": "Slot set by",
+    "key": [
+      "machine_id",
+      "slot"
+    ],
+    "natural": null,
+    "columns": [
+      {
+        "name": "machine_id",
+        "rule": "ask",
+        "ref": "machines",
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "slot",
+        "rule": "ask",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "filament_id",
+        "rule": "quiet",
+        "ref": "filaments",
+        "nullable": true,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "how",
+        "rule": "quiet",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      },
+      {
+        "name": "confirmed_utc",
+        "rule": "latest",
+        "ref": null,
+        "nullable": false,
+        "soft": false,
+        "percent": false,
+        "min": null,
+        "max": null
+      }
+    ]
+  },
+  {
     "name": "supply_uses",
     "group": "supplies",
     "label": "Supplies per print",

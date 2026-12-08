@@ -281,3 +281,15 @@ select.needpick { border-color: var(--low-line); color: var(--low); }
 /* Stage 19: Weigh it (scale reading − empty spool) */
 .weigh { display: flex; align-items: center; gap: 8px; }
 .weigh .text { flex: 1; min-width: 0; }
+
+/* Stage 23: slot tags, listening box, "R HT2 now…" card */
+.pill.grey { background: #232833; color: var(--muted); border-color: var(--line); }
+.slotrow .mid .n, .slotrow .mid .s { display: block; }
+.slotrow .mid .s { font-size: 12px; color: var(--muted); }
+.slotrow.on { background: var(--blue-bg); border-radius: 10px; padding: 0 8px; }
+.listenbox { display: flex; align-items: center; gap: 12px; background: var(--blue-bg); border: 1px solid var(--blue); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+.listenring { width: 48px; height: 48px; border-radius: 24px; border: 2px solid var(--blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.listenring svg { width: 22px; height: 22px; }
+.donecard { position: fixed; left: 14px; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 15; max-width: 612px; margin: 0 auto; background: #16243A; border: 1px solid var(--blue); border-radius: 14px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+.donetick { width: 36px; height: 36px; border-radius: 18px; background: #2F6FE4; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.donetick svg { width: 18px; height: 18px; }
