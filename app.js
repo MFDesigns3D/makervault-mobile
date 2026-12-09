@@ -1414,12 +1414,18 @@
       listBox.replaceChildren(...m.slots.map((s, i) => h("div", { class: "slotrow" + (i === at ? " on" : "") },
         h("span", { class: "slabel", text: s.label }), h("span", { class: "mid", text: s.sticker ? "Sticker on ✓" : i === at ? "Next" : "No sticker yet", style: s.sticker ? "color:var(--ok)" : "color:var(--muted)" }),
         s.sticker ? h("button", { class: "btn small ghost", onclick: async () => { await api("/api/slot-tag/forget", { code: s.sticker }); s.sticker = null; drawList(); } }, "Forget") : null,
-        h("button", { class: "btn small", onclick: () => { at = i; drawPrompt(); drawList(); if (running) writeNext(); } }, s.sticker ? "Redo" : "This one"))));
+        h("button", { class: "btn small", onclick: () => { if (abort) abort.abort(); running = false; lastDone = ""; at = i; drawPrompt(); drawList(); } }, s.sticker ? "Redo" : "This one"))));
     }
+    let lastDone = "";
     function drawPrompt() {
       const s = m.slots[at];
-      prompt.textContent = !nfc ? "Writing stickers needs Android + Chrome." : s ? "Tap the sticker on slot " + s.label : "All done";
-      sub.textContent = nfc ? (running ? "Hold the back of the phone to the sticker. It gets a link that opens this slot." : "Tap Start, then hold the phone to the sticker on " + (s ? s.label : "the slot") + ".") : "Use the phone app on your Pixel to set up slot tags.";
+      prompt.textContent = !nfc ? "Writing stickers needs Android + Chrome." : running && s ? "Tap the sticker on slot " + s.label : lastDone && !running ? lastDone + " done ✓" : s ? "Next: slot " + s.label : "All done";
+      sub.textContent = !nfc ? "Use the phone app on your Pixel to set up slot tags."
+        : running ? "Hold the back of the phone to the sticker. It gets a link that opens this slot."
+        : s ? (lastDone ? "Lift the phone away from that sticker. Then tap “Write " + s.label + "” and hold the phone to " + s.label + "'s sticker." : "Tap Start, then hold the phone to the sticker on " + s.label + ".")
+        : "Every slot has a sticker. Tap Finish later to go back.";
+      startBtn.textContent = s ? (lastDone ? "Write " + s.label : "Start") : "Done";
+      startBtn.disabled = !nfc || running;
     }
     async function writeNext() {
       if (abort) abort.abort();
@@ -1439,15 +1445,19 @@
         const next = m.slots.findIndex((x, i) => i > at && !x.sticker);
         at = next < 0 ? m.slots.length : next;
         drawList();
-        if (at < m.slots.length) writeNext(); else { running = false; drawPrompt(); toast("Slot tags done"); }
+        // Stage 23 fix (Mike's test 2026-12-08): never chain to the next slot by itself; the same sticker was still against
+        // the phone and got written onto every slot in turn. Stop, and let him move to the next sticker and tap Write.
+        running = false; abort = null; lastDone = s.label;
+        drawPrompt();
+        if (at >= m.slots.length) toast("Slot tags done");
       } catch (e) {
         if (e.name === "AbortError") return;
         running = false; drawPrompt();
         toast(e.name === "NotAllowedError" ? "Allow NFC for Maker Control Panel Mobile, then tap Start." : "Couldn't write the sticker: " + (e.message || e), true);
       }
     }
-    startBtn.addEventListener("click", writeNext);
-    skipBtn.addEventListener("click", () => { at = Math.min(m.slots.length, at + 1); drawList(); drawPrompt(); if (running) writeNext(); });
+    startBtn.addEventListener("click", () => { if (!m.slots[at]) { go("#/machine/" + m.id); return; } writeNext(); });
+    skipBtn.addEventListener("click", () => { if (abort) abort.abort(); running = false; lastDone = ""; at = Math.min(m.slots.length, at + 1); drawList(); drawPrompt(); });
     doneBtn.addEventListener("click", () => { if (abort) abort.abort(); go("#/machine/" + m.id); });
     drawList(); drawPrompt();
     screen(header("Set up slot tags", m.name, { back: "#/machine/" + m.id }), h("main", null,
