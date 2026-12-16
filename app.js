@@ -431,7 +431,7 @@
     // (Bambu's own colours included, so Rosewood isn't grey any more).
     let pickedHex = null;
     const preview = swatch("#8A8F96");
-    const guessNow = () => { const known = ch.colours.find(c => c.name.toLowerCase() === colour.value.trim().toLowerCase()); return known && !/bambu/i.test(brand.value) ? known.hex : window.MVStore.colourFor(colour.value.trim(), material.value.trim(), brand.value.trim()); };
+    const guessNow = () => { const own = window.MVStore.brandFind(brand.value.trim(), material.value.trim(), colour.value.trim()); if (own) return own.hex; const known = ch.colours.find(c => c.name.toLowerCase() === colour.value.trim().toLowerCase()); return known && !/bambu/i.test(brand.value) ? known.hex : window.MVStore.colourFor(colour.value.trim(), material.value.trim(), brand.value.trim()); };
     const showSwatch = () => { preview.style.background = hex(pickedHex || guessNow()); };
     colour.addEventListener("input", () => { pickedHex = null; showSwatch(); });
     material.addEventListener("input", showSwatch); brand.addEventListener("input", showSwatch);
@@ -497,12 +497,21 @@
   }
   // Note 1 (board 1): pick a colour. Bambu's official colours for the material, the code on the spool label, everyday
   // swatches for other brands, and any colour at all. onPick({ name, hex }).
+  // Stage 28 (design A): for another brand the list is that brand's own colours, one tab per line (Elegoo · PLA Silk…);
+  // Bambu's list and every brand's colours are one tap away. A multi-colour spool shows all its colours, keeps the first.
   function colourSheet(opts, onPick) {
     let picked = { name: opts.colour || "", hex: opts.hex || null };
     const BAMBU = window.MVBambuColours || [];
     const forMat = S17().bambuFor(opts.material || "");
     const bambuBrand = /bambu/i.test(opts.brand || "");
+    const own = S17().brandFor(opts.brand || "");
+    const brandName = (opts.brand || "").trim() || (own[0] && own[0][0]) || "";
+    let mode = own.length ? "brand" : "bambu";
+    let line = S17().brandLineFor(opts.brand || "", opts.material || "");
     const grid = h("div", { class: "cgrid" });
+    const tabs = h("div", { class: "chips", role: "group", "aria-label": "Lines", style: "margin-top:4px" });
+    const links = h("div", { style: "display:flex;gap:14px;flex-wrap:wrap;margin-top:8px" });
+    const title = h("div", { class: "muted small", style: "margin:4px 0 6px" });
     const useBtn = h("button", { class: "btn primary" }, "Use this colour");
     const preview = swatch(picked.hex || "#8A8F96", "big");
     const nameBox = h("input", { class: "text", value: picked.name, maxlength: "80", "aria-label": "Colour name", placeholder: "Colour name" });
@@ -513,15 +522,51 @@
       useBtn.textContent = "Use " + (picked.name || "this colour");
       drawGrid();
     };
-    const search = h("input", { class: "text", placeholder: forMat.length ? "Search all Bambu colours…" : "Search Bambu colours: rosewood, jade…", "aria-label": "Search Bambu colours" });
+    const search = h("input", { class: "text", "aria-label": "Search colours" });
+    const multi = hexes => { const s = swatch(hexes[0]); if (hexes.length > 1) s.style.background = "linear-gradient(135deg," + hexes.map((x, i) => x + " " + Math.round(i * 100 / hexes.length) + "% " + Math.round((i + 1) * 100 / hexes.length) + "%").join(",") + ")"; return s; };
+    const link = (text, go) => h("button", { class: "linkish", style: "font-size:13px;color:var(--blue-text)", onclick: () => { mode = go; search.value = ""; drawGrid(); } }, text + " ›");
+    function brandChips(list, where) {
+      return list.map(c => {
+        const hexes = c[3].split(";");
+        const on = picked.hex && picked.hex.toUpperCase() === hexes[0] && picked.name.toLowerCase() === c[2].toLowerCase();
+        return h("button", { class: "cchip" + (on ? " on" : ""), "aria-label": c[2] + ", " + c[0] + " " + c[1], onclick: () => setPick(c[2], hexes[0]) }, multi(hexes), h("span", { text: c[2] }), where ? h("span", { class: "muted small", text: c[0] + " " + c[1] }) : null);
+      });
+    }
     function drawGrid() {
       const w = search.value.trim().toLowerCase();
+      tabs.replaceChildren(); links.replaceChildren(); tabs.style.display = "none";
+      if (mode === "brand") {
+        const forLine = S17().brandForLine(opts.brand, line);
+        title.textContent = w ? brandName.toUpperCase() + " · SEARCH" : brandName.toUpperCase() + " · " + String(line || "").toUpperCase() + " — " + forLine.length + " colour" + (forLine.length === 1 ? "" : "s");
+        tabs.style.display = "";
+        tabs.replaceChildren(...S17().brandLines(opts.brand).map(l => h("button", { class: "chip" + (l === line ? " on" : ""), "aria-pressed": String(l === line), onclick: () => { line = l; search.value = ""; drawGrid(); } }, l)));
+        search.placeholder = "Search all " + brandName + " colours…";
+        const list = w ? S17().brandSearch(opts.brand, w, 30) : forLine;
+        grid.replaceChildren(...brandChips(list, !!w));
+        if (!list.length) grid.replaceChildren(h("div", { class: "muted small", text: "No " + brandName + " colour matches." }));
+        links.append(link("Bambu Lab colours", "bambu"), link("Every brand", "every"));
+        return;
+      }
+      if (mode === "every") {
+        title.textContent = "EVERY BRAND'S COLOURS (search)";
+        search.placeholder = "e.g. polymaker matte blue";
+        const list = w ? S17().brandSearch(null, w, 30) : [];
+        grid.replaceChildren(...brandChips(list, true));
+        if (!list.length) grid.replaceChildren(h("div", { class: "muted small", text: w ? "No brand colour matches." : "Type a brand, line or colour name." }));
+        if (own.length) links.append(link(brandName + " colours", "brand"));
+        links.append(link("Bambu Lab colours", "bambu"));
+        return;
+      }
+      title.textContent = forMat.length && !bambuBrand ? "BAMBU LAB · " + opts.material.toUpperCase() + " (to match a Bambu colour)" : forMat.length ? "BAMBU LAB OFFICIAL COLOURS · " + opts.material.toUpperCase() : "BAMBU LAB OFFICIAL COLOURS";
+      search.placeholder = forMat.length ? "Search all Bambu colours…" : "Search Bambu colours: rosewood, jade…";
       const list = w ? BAMBU.filter(b => (b[2] + " " + b[0] + " " + b[1]).toLowerCase().includes(w)).slice(0, 24) : (forMat.length ? forMat : []).slice(0, 24);
       grid.replaceChildren(...list.map(b => {
         const on = picked.hex && picked.hex.toUpperCase() === b[3] && picked.name.toLowerCase() === b[2].toLowerCase();
         return h("button", { class: "cchip" + (on ? " on" : ""), "aria-label": b[2] + ", " + b[0] + ", code " + b[1], onclick: () => setPick(b[2], b[3]) }, swatch(b[3]), h("span", { text: b[2] }), w ? h("span", { class: "muted small", text: b[0] }) : null);
       }));
       if (!list.length) grid.replaceChildren(h("div", { class: "muted small", text: w ? "No Bambu colour matches." : "Bambu doesn't sell " + (opts.material || "this material") + ". Search above, or pick a swatch below." }));
+      if (own.length) links.append(link(brandName + " colours", "brand"));
+      links.append(link("Other brands' colours", "every"));
     }
     search.addEventListener("input", drawGrid);
     const code = h("input", { class: "text", inputmode: "numeric", maxlength: "6", placeholder: "e.g. 13204", "aria-label": "Code on the spool label" });
@@ -533,10 +578,10 @@
     const back = sheet("Pick the colour",
       h("div", { style: "display:flex;gap:10px;align-items:center;margin-bottom:10px" }, preview, nameBox),
       h("label", { class: "field" }, h("span", { text: "Code on the spool label (optional)" }), code),
-      h("div", { class: "muted small", style: "margin:4px 0 6px", text: forMat.length && !bambuBrand ? "BAMBU LAB · " + opts.material.toUpperCase() + " (to match a Bambu colour)" : forMat.length ? "BAMBU LAB OFFICIAL COLOURS · " + opts.material.toUpperCase() : "BAMBU LAB OFFICIAL COLOURS" }),
-      search, grid,
-      h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Other brand? Pick any colour" }), palette,
+      title, tabs, search, grid, links,
+      h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Any colour" }), palette,
       h("label", { class: "check", style: "margin-top:10px" }, any, "More colours…"),
+      h("div", { class: "muted small", style: "margin-top:8px", text: "Other brands' colours: SpoolmanDB (MIT). Close to the real colour, not measured." }),
       h("div", { class: "btns", style: "margin-top:12px" }, h("button", { class: "btn ghost", onclick: () => back.close() }, "Cancel"), useBtn));
     useBtn.addEventListener("click", () => {
       const name = nameBox.value.trim();

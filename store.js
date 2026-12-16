@@ -54,9 +54,72 @@
   }
   const bambuByCode = code => BAMBU().find(b => b[1] === String(code || "").trim()) || null;
   const bambuFor = material => { const k = bambuKey(material); return k ? BAMBU().filter(b => bambuKey(b[0]) === k).sort((a, b) => a[2].localeCompare(b[2])) : []; };
-  // Same rule as the laptop's BambuColours.Guess: Bambu's own colour for a Bambu filament with an official name, otherwise
-  // the usual guess; a name the guesser doesn't know (e.g. "Rosewood") still gets Bambu's colour of that name.
+  // Stage 28: other brands' own colours (brand-colours.js, SpoolmanDB): [brand, line, name, "#RRGGBB" or "#A;#B"].
+  // Same rules as the laptop's BrandColours (MakerVault.Core/Stage28.cs).
+  const BRANDS = () => (root.MVBrandColours || []);
+  const brandKey = b => { const k = String(b || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return k.length > 4 && k.endsWith("3D") ? k.slice(0, -2) : k; };
+  const lineKey = l => String(l || "").toUpperCase().replace(/[^A-Z0-9+]/g, "");
+  const isBambu = b => /bambu/i.test(b || "");
+  // the laptop's FilamentRules.MaterialGroup
+  function lineGroup(m) {
+    m = String(m || "").toUpperCase();
+    if (/SUPPORT|\bPVA\b|\bBVOH\b|\b(PLA|PETG|ABS)-S\b/.test(m)) return "Support";
+    for (const g of ["PETG", "TPU", "ASA", "ABS", "PLA", "PC"]) if (m.includes(g)) return g;
+    return "Other";
+  }
+  let brandIndex = null;
+  function brandFor(brand) {
+    if (isBambu(brand)) return [];
+    if (!brandIndex) { brandIndex = new Map(); for (const c of BRANDS()) { const k = brandKey(c[0]); if (!brandIndex.has(k)) brandIndex.set(k, []); brandIndex.get(k).push(c); } }
+    return brandIndex.get(brandKey(brand)) || [];
+  }
+  const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
+  function brandLines(brand) {
+    const order = ["PLA", "PETG", "ABS", "ASA", "TPU", "PC", "Support", "Other"], seen = new Map();
+    for (const c of brandFor(brand)) if (!seen.has(c[1].toUpperCase())) seen.set(c[1].toUpperCase(), c[1]);
+    return [...seen.values()].sort((a, b) => order.indexOf(lineGroup(a)) - order.indexOf(lineGroup(b)) || byName(a, b));
+  }
+  function brandLineFor(brand, material) {
+    const all = brandFor(brand);
+    if (!all.length) return null;
+    const k = lineKey(material), counts = new Map();
+    for (const c of all) counts.set(c[1], (counts.get(c[1]) || 0) + 1);
+    const lines = [...counts.entries()];
+    const same = k && lines.find(([l]) => lineKey(l) === k);
+    if (same) return same[0];
+    const starts = lines.filter(([l]) => k && lineKey(l).startsWith(k)).sort((a, b) => b[1] - a[1]);
+    if (starts.length) return starts[0][0];
+    const g = lineGroup(material);
+    const group = lines.filter(([l]) => g !== "Other" && lineGroup(l) === g).sort((a, b) => b[1] - a[1]);
+    return group.length ? group[0][0] : brandLines(brand)[0];
+  }
+  const brandForLine = (brand, line) => { const k = lineKey(line); return brandFor(brand).filter(c => lineKey(c[1]) === k).sort((a, b) => byName(a[2], b[2])); };
+  function brandSearch(brand, words, max) {
+    const parts = String(words || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const pool = brand == null ? BRANDS() : brandFor(brand);
+    return pool.filter(c => { const t = (c[0] + " " + c[1] + " " + c[2]).toLowerCase(); return parts.every(p => t.includes(p)); })
+      .sort((a, b) => byName(a[0], b[0]) || byName(a[1], b[1]) || byName(a[2], b[2])).slice(0, max || 80);
+  }
+  // { colour: [brand, line, name, hexes], hex, exact } or null — the brand's own colour for this name
+  function brandFind(brand, material, name) {
+    const n = clean(name).toLowerCase();
+    if (!n) return null;
+    const hits = brandFor(brand).filter(c => c[2].toLowerCase() === n);
+    if (!hits.length) return null;
+    const k = lineKey(material);
+    const exact = k && hits.find(c => lineKey(c[1]) === k);
+    if (exact) return { colour: exact, hex: exact[3].split(";")[0], exact: true };
+    const g = lineGroup(material);
+    const near = hits.filter(c => lineGroup(c[1]) === g)
+      .sort((a, b) => (k && lineKey(b[1]).startsWith(k)) - (k && lineKey(a[1]).startsWith(k)) || a[1].length - b[1].length || byName(a[1], b[1]))[0];
+    return near ? { colour: near, hex: near[3].split(";")[0], exact: false } : null;
+  }
+  // Same rule as the laptop's BambuColours.Guess: another brand's own colour when its list has the name (Stage 28);
+  // Bambu's own colour for a Bambu filament with an official name, otherwise the usual guess; a name the guesser
+  // doesn't know (e.g. "Rosewood") still gets Bambu's colour of that name.
   function colourFor(name, material, brand) {
+    const own = brandFind(brand, material, name);
+    if (own) return own.hex;
     const b = bambuFind(name, material);
     if (b && /bambu/i.test(brand || "")) return b[3];
     const g = guessColour(name);
@@ -929,5 +992,5 @@
     };
   }
 
-  root.MVStore = { createApi, ApiError, guessColour, colourFor, bambuFind, bambuByCode, bambuFor, nameKey, matchSliced, machineFor, titleFrom };
+  root.MVStore = { createApi, ApiError, guessColour, colourFor, bambuFind, bambuByCode, bambuFor, brandFor, brandLines, brandLineFor, brandForLine, brandSearch, brandFind, nameKey, matchSliced, machineFor, titleFrom };
 })(typeof self !== "undefined" ? self : globalThis);
