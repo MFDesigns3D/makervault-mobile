@@ -61,6 +61,34 @@
   let supplyScreens = null;
   const SUP = () => supplyScreens || (supplyScreens = window.MVSupplyScreens({ h, api, go, screen, header, tabs, toast, searchBox, plural, render }));
 
+  // Stage 29: To check (check.js). Its answers travel on their own, every 15 seconds while its screens are open.
+  let checkScreens = null, checkBusy = false, checkAgain = false;
+  const CHECK = () => checkScreens || (checkScreens = window.MVCheckScreens({ h, go, screen, header, tabs, toast, swatch, sheet, searchBox, plural, saveNow,
+    store: () => store, filaments: async () => (await loadFilament(true)).filaments, syncNow: () => checkSync(), signedOut: () => sync.phase === "signin" }));
+  const onCheck = () => /^#\/check(\/|$)/.test(location.hash);
+  async function checkSync() {
+    if (!store.state.deviceId || store.state.removed || !navigator.onLine) return;
+    if (checkBusy) { checkAgain = true; return; }
+    checkBusy = true;
+    const before = window.MVCheck.view(store).count;
+    try {
+      if (await Drive.ready(false)) await window.MVCheck.sync(store, Drive.cloud, store.state.folderId, saveNow);
+      else setSync("signin");
+    } catch (e) {
+      if (e && e.signIn) setSync("signin", e.message);
+      console.log("To check", e && e.message);
+    } finally { checkBusy = false; }
+    if (onCheck() || /^(#\/(home)?)?$/.test(location.hash) && window.MVCheck.view(store).count !== before) await redraw();
+    if (checkAgain) { checkAgain = false; setTimeout(checkSync, 500); }
+  }
+  // The same screen again with what's new, without closing a list that's open or jumping to the top.
+  async function redraw() {
+    if (document.querySelector(".sheet-back")) return;
+    const y = window.scrollY;
+    await render();
+    window.scrollTo(0, y);
+  }
+
   class ApiError extends Error { constructor(status, message, data) { super(message); this.status = status; this.data = data; } }
   let localApi = null;
   // The same questions the laptop's phone page asked, answered from this phone's own copy (store.js).
@@ -569,6 +597,8 @@
       links.append(link("Other brands' colours", "every"));
     }
     search.addEventListener("input", drawGrid);
+    // Stage 29: the code is Bambu's own, so other brands' rolls don't show the box
+    const codeFits = bambuBrand || !(opts.brand || "").trim();
     const code = h("input", { class: "text", inputmode: "numeric", maxlength: "6", placeholder: "e.g. 13204", "aria-label": "Code on the spool label" });
     code.addEventListener("input", () => { const b = S17().bambuByCode(code.value); if (b) { setPick(b[2], b[3]); if (opts.onMaterial && !opts.material) opts.onMaterial(b[0]); toast(b[2] + " · " + b[0]); } });
     nameBox.addEventListener("input", () => { picked.name = nameBox.value.trim(); if (!picked.hexTouched) { const g = S17().colourFor(picked.name, opts.material, opts.brand); preview.style.background = g; picked.hex = g; } useBtn.textContent = "Use " + (picked.name || "this colour"); });
@@ -577,7 +607,7 @@
     any.addEventListener("input", () => { picked.hexTouched = true; setPick(nameBox.value.trim(), any.value.toUpperCase()); });
     const back = sheet("Pick the colour",
       h("div", { style: "display:flex;gap:10px;align-items:center;margin-bottom:10px" }, preview, nameBox),
-      h("label", { class: "field" }, h("span", { text: "Code on the spool label (optional)" }), code),
+      codeFits ? h("label", { class: "field" }, h("span", { text: "Code on the spool label (optional)" }), code) : null,
       title, tabs, search, grid, links,
       h("div", { class: "muted small", style: "margin:12px 0 6px", text: "Any colour" }), palette,
       h("label", { class: "check", style: "margin-top:10px" }, any, "More colours…"),
@@ -1137,6 +1167,7 @@
       else setSync("error", e.message || String(e));
       if (store.state.removed) render();
     } finally { sync.busy = false; }
+    checkSync();
   }
 
   // ------------------------------------------------------------------ setup: Google sign-in, then "Use this library"
@@ -1228,6 +1259,7 @@
     screen(header("Maker Control Panel", d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }), { right: conn(), brand: true }),
       h("main", null,
         store.state.removed ? h("div", { class: "note warn", text: "This phone was removed from sync on another device. More › Set up again." }) : null,
+        CHECK().homeTile(), // Stage 29
         // Stage 14 (board 1A): Projects on the home screen, with the most recently changed ones.
         // Stage 15 (board 5): a Machines tile (amber when something is due) and the due reminders with Done today.
         h("div", { class: "htiles three" }, tile("grid", "Projects · " + pr.projects.length, "#/projects"), tile("log", "Log a print", "#/log"), tile("list", "To print · " + tp.items.length, "#/toprint"),
@@ -1998,6 +2030,8 @@
       else if (a === "tag" && b) await tagScreen(b);
       else if (a === "supplies") await suppliesScreen(null);
       else if (a === "toprint") await toPrintScreen();
+      else if (a === "check" && /^\d+$/.test(b || "")) await CHECK().printScreen(parseInt(b, 10));
+      else if (a === "check") CHECK().listScreen();
       else if (a === "machines") await machinesScreen();
       else if (a === "machine" && b && c === "slot") await machineScreen(b, parseInt(parts[3], 10));
       else if (a === "machine" && b) await machineScreen(b);
@@ -2040,6 +2074,7 @@
     window.addEventListener("offline", () => setSync("offline"));
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") runSync(false); else { stopCamera(); stopNfc(); } });
     setInterval(() => { if (document.visibilityState === "visible") runSync(false); }, 60000);
+    setInterval(() => { if (document.visibilityState === "visible" && onCheck()) checkSync(); }, 15000);
     // Opening the app after a while: Google gives a fresh key without asking (a quick trip there and back).
     if (store.state.deviceId && navigator.onLine && Drive.renewOnOpen()) return;
     if (Drive.answer && Drive.answer.error) setSync("signin", "Google wants you to sign in again: tap “Tap to sync”.");

@@ -293,3 +293,26 @@ select.needpick { border-color: var(--low-line); color: var(--low); }
 .donecard { position: fixed; left: 14px; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 15; max-width: 612px; margin: 0 auto; background: #16243A; border: 1px solid var(--blue); border-radius: 14px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 .donetick { width: 36px; height: 36px; border-radius: 18px; background: #2F6FE4; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .donetick svg { width: 18px; height: 18px; }
+
+/* Stage 29: To check */
+.cktile { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 14px; margin-bottom: 8px; text-align: left; font-weight: 600; }
+.cktile .mid { flex: 1; } .cktile.due { background: var(--low-bg); border-color: var(--low-line); }
+.ckcard { display: block; width: 100%; text-align: left; color: var(--text); margin-bottom: 10px; }
+.ckcard.later { opacity: .7; }
+.ckhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.ckname { font-weight: 600; font-size: 16px; margin: 4px 0; overflow-wrap: anywhere; }
+.ckrow { display: flex; align-items: center; gap: 10px; } .ckrow .mid { flex: 1; min-width: 0; }
+.ckdots { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0; font-size: 13px; color: var(--soft); }
+.ckdots > span { display: inline-flex; align-items: center; gap: 5px; }
+.sw.dot { width: 13px; height: 13px; display: inline-block; }
+.cksec { color: var(--muted); font-size: 12px; margin: 14px 4px 6px; }
+.pill.pick { background: #F0883E; border-color: #F0883E; color: #1B1B1B; }
+.ckbox { padding: 2px 14px; }
+.ckline { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--line); background: transparent; text-align: left; }
+.ckline:first-child { border-top: 0; }
+.ckline > .sw { margin-top: 3px; } .ckline .mid { flex: 1; min-width: 0; } .ckline .mid > span { display: block; }
+.ckline .ckmat { font-weight: 600; } .ckmat .pill { margin-left: 8px; }
+.ckroll { margin-top: 3px; color: var(--soft); font-size: 14px; } .ckroll .sw { margin-right: 6px; vertical-align: -2px; }
+.ckline.open .ckroll { color: #FFCF8A; } .ckwhy { color: #F0883E; font-size: 12px; margin-top: 3px; }
+.ckg { white-space: nowrap; color: var(--soft); }
+.ckopts { max-height: 46vh; overflow-y: auto; }

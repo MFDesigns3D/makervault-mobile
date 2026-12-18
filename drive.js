@@ -85,6 +85,8 @@
       return { id: j.id, name: j.name, size: parseInt(j.size || "0", 10), modified: j.modifiedTime };
     },
     update: (id, text, mime) => call("PATCH", UPLOAD + "/files/" + encodeURIComponent(id) + "?uploadType=media&fields=id", new Blob([text]), { "Content-Type": mime }),
+    /// Stage 29: the folders called name inside a folder (two computers may have made one each).
+    folders: async (parent, name) => (await query(quote(parent) + " in parents and name = " + quote(name) + " and mimeType = '" + FOLDER + "' and trashed = false")).map(f => f.id),
     async findFolder(name) {
       const hits = await query("name = " + quote(name) + " and mimeType = '" + FOLDER + "' and 'root' in parents and trashed = false");
       return hits.length ? hits[0].id : null;
